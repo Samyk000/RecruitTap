@@ -1,0 +1,1290 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.audio.formatFileSize
+import com.example.data.AppSettings
+import com.example.data.AudioArchiveFormat
+import com.example.data.InferenceEngineMode
+import com.example.data.LocalModelEntity
+import com.example.data.ModelKind
+import com.example.data.ModelStatus
+import com.example.engine.DeviceHardwareProfile
+import com.example.engine.HardwareInspector
+import com.example.engine.ModelCompatibility
+import com.example.ui.components.EditorialBadge
+import com.example.ui.components.EditorialCard
+import com.example.ui.components.EditorialMasthead
+import com.example.ui.components.InlineStatusBanner
+import com.example.ui.components.MonoMetricBlock
+import com.example.ui.components.TemplateManagerSheet
+import com.example.ui.theme.RecruitTapeTokens
+import com.example.ui.viewmodel.ModelsViewModel
+
+private enum class SettingsTab(val label: String) {
+    ACTIVE_SETUP("Active Setup"),
+    LOCAL_MODELS("Local Models"),
+    CLOUD_BYO("Cloud BYO")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModelsScreen(
+    viewModel: ModelsViewModel,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val models by viewModel.models.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val summaryTemplates by viewModel.summaryTemplates.collectAsStateWithLifecycle()
+    val hardware by viewModel.hardwareProfile.collectAsStateWithLifecycle()
+    val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+
+    var selectedTab by remember { mutableStateOf(SettingsTab.ACTIVE_SETUP) }
+    var pendingDownloadModel by remember { mutableStateOf<LocalModelEntity?>(null) }
+    var showTemplatesSheet by remember { mutableStateOf(false) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        pendingDownloadModel?.let { viewModel.startOrResumeDownload(it) }
+        pendingDownloadModel = null
+    }
+
+    fun startDownloadWithPermission(model: LocalModelEntity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDownloadModel = model
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startOrResumeDownload(model)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshHardwareProfile(context)
+    }
+
+    val importModelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importLocalModel(uri)
+    }
+
+    val voiceModels = remember(models) {
+        val orderedIds = listOf(
+            "parakeet-tdt-0.6b-v3-int8",
+            "whisper-base",
+            "whisper-small",
+            "whisper-medium"
+        )
+        models.filter { it.kind == ModelKind.PARAKEET_ONNX || it.kind == ModelKind.WHISPER_GGML }
+            .sortedBy { m -> orderedIds.indexOf(m.id).let { if (it < 0) 99 else it } }
+    }
+    val llmModels = remember(models) {
+        val orderedIds = listOf(
+            "gemma-2-2b-q4",
+            "llama-3.2-3b-q4",
+            "qwen2.5-3b-q4",
+            "qwen3.5-4b-q4"
+        )
+        models.filter { it.kind == ModelKind.LLM_GGUF }
+            .sortedBy { m -> orderedIds.indexOf(m.id).let { if (it < 0) 99 else it } }
+    }
+
+    val downloadedVoiceModels = remember(voiceModels) {
+        voiceModels.filter { it.status == ModelStatus.READY || it.status == ModelStatus.LOADED }
+    }
+    val downloadedLlmModels = remember(llmModels) {
+        llmModels.filter { it.status == ModelStatus.READY || it.status == ModelStatus.LOADED }
+    }
+
+    val effectiveVoiceId = remember(downloadedVoiceModels, settings.selectedLocalVoiceModelId) {
+        downloadedVoiceModels.firstOrNull { it.id == settings.selectedLocalVoiceModelId }?.id
+            ?: downloadedVoiceModels.firstOrNull()?.id
+            ?: ""
+    }
+    val effectiveLlmId = remember(downloadedLlmModels, settings.selectedLocalLlmModelId) {
+        downloadedLlmModels.firstOrNull { it.id == settings.selectedLocalLlmModelId }?.id
+            ?: downloadedLlmModels.firstOrNull()?.id
+            ?: ""
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        EditorialMasthead(
+            eyebrow = "MODELS & ENGINE SETTINGS · v${BuildConfig.VERSION_NAME}",
+            title = "Settings",
+            trailing = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = { viewModel.setOnboardingCompleted(false) },
+                        modifier = Modifier.testTag("replay_onboarding_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Slideshow,
+                            contentDescription = "Replay onboarding guide"
+                        )
+                    }
+                    IconButton(
+                        onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.testTag("import_local_model_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.UploadFile,
+                            contentDescription = "Import local model file"
+                        )
+                    }
+                }
+            }
+        )
+
+        // 3 Segmented Tabs: Active Setup | Local Models | Cloud BYO
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                SettingsTab.entries.forEachIndexed { idx, tab ->
+                    SegmentedButton(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = idx,
+                            count = SettingsTab.entries.size
+                        ),
+                        modifier = Modifier.testTag("settings_tab_${tab.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+
+        // Pinned Feedback Banner — ALWAYS visible regardless of scroll position
+        if (!feedback.bannerMessage.isNullOrBlank()) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                InlineStatusBanner(
+                    message = feedback.bannerMessage!!,
+                    isError = feedback.isError,
+                    onDismiss = viewModel::clearBanner
+                )
+            }
+        }
+
+        when (selectedTab) {
+            SettingsTab.ACTIVE_SETUP -> ActiveSetupTab(
+                settings = settings,
+                activeTemplateTitle = summaryTemplates.firstOrNull { it.id == settings.defaultSummaryTemplateId }?.title
+                    ?: summaryTemplates.firstOrNull()?.title
+                    ?: "Hiring Intake & Q&A Brief",
+                templateCount = summaryTemplates.size,
+                hardware = hardware,
+                downloadedVoiceModels = downloadedVoiceModels,
+                downloadedLlmModels = downloadedLlmModels,
+                effectiveVoiceId = effectiveVoiceId,
+                effectiveLlmId = effectiveLlmId,
+                onSelectSttMode = viewModel::setSttMode,
+                onSelectLlmMode = viewModel::setLlmMode,
+                onSelectLocalModel = viewModel::selectLocalModel,
+                onManageTemplates = { showTemplatesSheet = true },
+                onSelectArchiveFormat = viewModel::setArchiveFormat,
+                onGoToLocalModels = { selectedTab = SettingsTab.LOCAL_MODELS },
+                onGoToCloudByo = { selectedTab = SettingsTab.CLOUD_BYO }
+            )
+
+            SettingsTab.LOCAL_MODELS -> LocalModelsTab(
+                voiceModels = voiceModels,
+                llmModels = llmModels,
+                settings = settings,
+                effectiveVoiceId = effectiveVoiceId,
+                effectiveLlmId = effectiveLlmId,
+                hardware = hardware,
+                onDownload = ::startDownloadWithPermission,
+                onPause = viewModel::pauseDownload,
+                onSelectModel = viewModel::selectLocalModel,
+                onDelete = viewModel::deleteModel
+            )
+
+            SettingsTab.CLOUD_BYO -> CloudByoTab(
+                settings = settings,
+                testingConnection = feedback.testingConnection,
+                onSaveByo = { baseUrl, modelId, sttUrl, sttModel, key ->
+                    viewModel.saveByoConfig(
+                        baseUrl = baseUrl,
+                        modelId = modelId,
+                        sttBaseUrl = sttUrl,
+                        sttModelId = sttModel,
+                        newApiKey = key
+                    )
+                },
+                onTestConnection = viewModel::testByoConnection,
+                onClearApiKey = viewModel::clearByoApiKey
+            )
+        }
+    }
+
+    if (showTemplatesSheet) {
+        TemplateManagerSheet(
+            templates = summaryTemplates,
+            activeTemplateId = settings.defaultSummaryTemplateId,
+            onSelectTemplate = viewModel::setDefaultSummaryTemplateId,
+            onSaveCustomTemplate = viewModel::saveCustomTemplate,
+            onDuplicateTemplate = viewModel::duplicateTemplate,
+            onDeleteCustomTemplate = viewModel::deleteCustomTemplate,
+            onDismiss = { showTemplatesSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActiveSetupTab(
+    settings: AppSettings,
+    activeTemplateTitle: String,
+    templateCount: Int,
+    hardware: DeviceHardwareProfile?,
+    downloadedVoiceModels: List<LocalModelEntity>,
+    downloadedLlmModels: List<LocalModelEntity>,
+    effectiveVoiceId: String,
+    effectiveLlmId: String,
+    onSelectSttMode: (InferenceEngineMode) -> Unit,
+    onSelectLlmMode: (InferenceEngineMode) -> Unit,
+    onSelectLocalModel: (LocalModelEntity) -> Unit,
+    onManageTemplates: () -> Unit,
+    onSelectArchiveFormat: (String) -> Unit,
+    onGoToLocalModels: () -> Unit,
+    onGoToCloudByo: () -> Unit
+) {
+    val activeLocalVoice = downloadedVoiceModels.firstOrNull { it.id == effectiveVoiceId }
+    val activeLocalLlm = downloadedLlmModels.firstOrNull { it.id == effectiveLlmId }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Voice Transcription Selector Card
+        item {
+            EngineSelectionCard(
+                icon = Icons.Outlined.RecordVoiceOver,
+                title = "Voice Transcription",
+                subtitle = "Converts recorded meetings into timestamped speech segments.",
+                mode = settings.sttMode,
+                activeBadge = if (settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE) {
+                    activeLocalVoice?.name ?: "No Local Model"
+                } else {
+                    "Cloud · ${settings.byoSttModelId}"
+                },
+                isConfigured = if (settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE) {
+                    activeLocalVoice != null
+                } else {
+                    settings.byoVoiceConfigured || settings.hasByoApiKey
+                },
+                downloadedModels = downloadedVoiceModels,
+                selectedLocalId = effectiveVoiceId,
+                cloudSummaryTitle = settings.byoSttModelId,
+                cloudSummarySubtitle = settings.byoSttBaseUrl,
+                modeTagPrefix = "stt",
+                emptyLocalCta = "Download Voice Model",
+                onModeSelected = onSelectSttMode,
+                onSelectLocalModel = onSelectLocalModel,
+                onGoToLocalModels = onGoToLocalModels,
+                onGoToCloudByo = onGoToCloudByo
+            )
+        }
+
+        // 2. Meeting Summary (LLM) Selector Card
+        item {
+            EngineSelectionCard(
+                icon = Icons.Outlined.Psychology,
+                title = "Meeting Summary (LLM)",
+                subtitle = "Condenses multi-speaker transcripts into structured section-wise notes.",
+                mode = settings.llmMode,
+                activeBadge = if (settings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE) {
+                    activeLocalLlm?.name ?: "No Local Model"
+                } else {
+                    "Cloud · ${settings.byoModelId}"
+                },
+                isConfigured = if (settings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE) {
+                    activeLocalLlm != null
+                } else {
+                    settings.byoLlmConfigured || settings.hasByoApiKey
+                },
+                downloadedModels = downloadedLlmModels,
+                selectedLocalId = effectiveLlmId,
+                cloudSummaryTitle = settings.byoModelId,
+                cloudSummarySubtitle = settings.byoBaseUrl,
+                modeTagPrefix = "llm",
+                emptyLocalCta = "Download Language Model",
+                onModeSelected = onSelectLlmMode,
+                onSelectLocalModel = onSelectLocalModel,
+                onGoToLocalModels = onGoToLocalModels,
+                onGoToCloudByo = onGoToCloudByo
+            )
+        }
+
+        // 3. Summary Templates & Audio Preferences Card
+        item {
+            EditorialCard {
+                Text(
+                    text = "Summary Templates & Audio",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Default Summary Template",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "$activeTemplateTitle ($templateCount templates available)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onManageTemplates,
+                        modifier = Modifier
+                            .height(42.dp)
+                            .testTag("settings_manage_templates_button")
+                    ) {
+                        Text("Manage")
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                Spacer(Modifier.height(12.dp))
+
+                // Audio Archive Format
+                Text(
+                    text = "Recording Storage Format",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.archiveFormat == AudioArchiveFormat.M4A_AAC,
+                        onClick = { onSelectArchiveFormat(AudioArchiveFormat.M4A_AAC) },
+                        label = { Text("M4A (Compact)") }
+                    )
+                    FilterChip(
+                        selected = settings.archiveFormat == AudioArchiveFormat.WAV_PCM,
+                        onClick = { onSelectArchiveFormat(AudioArchiveFormat.WAV_PCM) },
+                        label = { Text("WAV (Lossless)") }
+                    )
+                }
+            }
+        }
+
+        // 4. Device Hardware Readiness Card
+        hardware?.let { hw ->
+            item {
+                EditorialCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Memory,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = hw.deviceModel,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+                        EditorialBadge(
+                            label = if (hw.supportsArm64Native) "NATIVE READY · ${hw.primaryAbi.uppercase()}" else "${hw.primaryAbi.uppercase()} · USE CLOUD",
+                            contentColor = if (hw.supportsArm64Native) {
+                                RecruitTapeTokens.colors.addedInk
+                            } else {
+                                RecruitTapeTokens.colors.modifiedInk
+                            },
+                            containerColor = if (hw.supportsArm64Native) {
+                                RecruitTapeTokens.colors.addedContainer
+                            } else {
+                                RecruitTapeTokens.colors.modifiedContainer
+                            },
+                            mono = true
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        MonoMetricBlock(
+                            label = "RAM (Avail/Tot)",
+                            value = String.format("%.1f / %.1f GB", hw.availableRamGb, hw.totalRamGb)
+                        )
+                        MonoMetricBlock(
+                            label = "Free Storage",
+                            value = String.format("%.1f GB", hw.freeStorageGb)
+                        )
+                        MonoMetricBlock(
+                            label = "CPU Cores",
+                            value = "${hw.cpuCores}"
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EngineSelectionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    mode: InferenceEngineMode,
+    activeBadge: String,
+    isConfigured: Boolean,
+    downloadedModels: List<LocalModelEntity>,
+    selectedLocalId: String,
+    cloudSummaryTitle: String,
+    cloudSummarySubtitle: String,
+    modeTagPrefix: String,
+    emptyLocalCta: String,
+    onModeSelected: (InferenceEngineMode) -> Unit,
+    onSelectLocalModel: (LocalModelEntity) -> Unit,
+    onGoToLocalModels: () -> Unit,
+    onGoToCloudByo: () -> Unit
+) {
+    EditorialCard(
+        borderColor = if (isConfigured) RecruitTapeTokens.colors.hairline else RecruitTapeTokens.colors.modifiedInk.copy(alpha = 0.45f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = RecruitTapeTokens.colors.studioAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(text = title, style = MaterialTheme.typography.titleMedium)
+            }
+            EditorialBadge(
+                label = activeBadge,
+                contentColor = if (isConfigured) RecruitTapeTokens.colors.addedInk else RecruitTapeTokens.colors.modifiedInk,
+                containerColor = if (isConfigured) RecruitTapeTokens.colors.addedContainer else RecruitTapeTokens.colors.modifiedContainer,
+                mono = true
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.height(12.dp))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = mode == InferenceEngineMode.LOCAL_ON_DEVICE,
+                onClick = { onModeSelected(InferenceEngineMode.LOCAL_ON_DEVICE) },
+                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                icon = {
+                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                modifier = Modifier.testTag("${modeTagPrefix}_mode_local")
+            ) {
+                Text("Local On-Device")
+            }
+            SegmentedButton(
+                selected = mode == InferenceEngineMode.BYO_ENDPOINT,
+                onClick = { onModeSelected(InferenceEngineMode.BYO_ENDPOINT) },
+                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                icon = {
+                    Icon(Icons.Outlined.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                modifier = Modifier.testTag("${modeTagPrefix}_mode_byo")
+            ) {
+                Text("Cloud BYO")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (mode == InferenceEngineMode.LOCAL_ON_DEVICE) {
+            if (downloadedModels.isEmpty()) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "No local model downloaded yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onGoToLocalModels) {
+                            Text(emptyLocalCta)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    downloadedModels.forEach { model ->
+                        val isSelected = model.id == selectedLocalId
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isSelected) {
+                                RecruitTapeTokens.colors.addedContainer
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.2.dp else 1.dp,
+                                color = if (isSelected) {
+                                    RecruitTapeTokens.colors.addedInk.copy(alpha = 0.5f)
+                                } else {
+                                    RecruitTapeTokens.colors.hairline
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectLocalModel(model) }
+                                .testTag("active_pick_${model.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSelected) {
+                                            Icons.Outlined.RadioButtonChecked
+                                        } else {
+                                            Icons.Outlined.RadioButtonUnchecked
+                                        },
+                                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                                        tint = if (isSelected) {
+                                            RecruitTapeTokens.colors.addedInk
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = model.name,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                            ),
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        Text(
+                                            text = "${model.family} · ${formatFileSize(model.sizeBytes)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    EditorialBadge(
+                                        label = "ACTIVE",
+                                        contentColor = RecruitTapeTokens.colors.addedInk,
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        mono = true
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Cloud BYO active summary
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = cloudSummaryTitle.ifBlank { "No Cloud Model Set" },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = cloudSummarySubtitle.ifBlank { "Configure endpoint in Cloud BYO" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = onGoToCloudByo) {
+                        Text("Edit")
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalModelsTab(
+    voiceModels: List<LocalModelEntity>,
+    llmModels: List<LocalModelEntity>,
+    settings: AppSettings,
+    effectiveVoiceId: String,
+    effectiveLlmId: String,
+    hardware: DeviceHardwareProfile?,
+    onDownload: (LocalModelEntity) -> Unit,
+    onPause: (String) -> Unit,
+    onSelectModel: (LocalModelEntity) -> Unit,
+    onDelete: (LocalModelEntity) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SettingsSectionHeading(
+                icon = Icons.Outlined.RecordVoiceOver,
+                title = "Voice Models",
+                subtitle = "On-device Parakeet & Whisper transcription engines."
+            )
+        }
+        items(voiceModels, key = { it.id }) { model ->
+            val isActive = settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE && model.id == effectiveVoiceId
+            ModelCatalogCard(
+                model = model,
+                isActiveSelected = isActive,
+                hardware = hardware,
+                onDownload = { onDownload(model) },
+                onPause = { onPause(model.id) },
+                onUseModel = { onSelectModel(model) },
+                onDelete = { onDelete(model) }
+            )
+        }
+
+        item {
+            Spacer(Modifier.height(6.dp))
+            SettingsSectionHeading(
+                icon = Icons.Outlined.Psychology,
+                title = "Language Models (LLM)",
+                subtitle = "On-device 2B–4B GGUF models for structured meeting summaries."
+            )
+        }
+        items(llmModels, key = { it.id }) { model ->
+            val isActive = settings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE && model.id == effectiveLlmId
+            ModelCatalogCard(
+                model = model,
+                isActiveSelected = isActive,
+                hardware = hardware,
+                onDownload = { onDownload(model) },
+                onPause = { onPause(model.id) },
+                onUseModel = { onSelectModel(model) },
+                onDelete = { onDelete(model) }
+            )
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeading(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = RecruitTapeTokens.colors.studioAccent,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CloudByoTab(
+    settings: AppSettings,
+    testingConnection: Boolean,
+    onSaveByo: (String, String, String, String, String?) -> Unit,
+    onTestConnection: (String, String) -> Unit,
+    onClearApiKey: () -> Unit
+) {
+    var byoBaseUrl by remember(settings.byoBaseUrl) { mutableStateOf(settings.byoBaseUrl) }
+    var byoModelId by remember(settings.byoModelId) { mutableStateOf(settings.byoModelId) }
+    var byoSttUrl by remember(settings.byoSttBaseUrl) { mutableStateOf(settings.byoSttBaseUrl) }
+    var byoSttModel by remember(settings.byoSttModelId) { mutableStateOf(settings.byoSttModelId) }
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var showApiKey by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            EditorialCard {
+                Text(
+                    text = "Quick Provider Presets",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Tap a preset to populate OpenAI-compatible URLs, then save your API key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = {
+                        byoBaseUrl = "https://openrouter.ai/api/v1"
+                        byoModelId = "openai/gpt-4o-mini"
+                    }) { Text("OpenRouter") }
+                    OutlinedButton(onClick = {
+                        byoBaseUrl = "https://api.openai.com/v1"
+                        byoModelId = "gpt-4o-mini"
+                        byoSttUrl = "https://api.openai.com/v1"
+                        byoSttModel = "whisper-1"
+                    }) { Text("OpenAI") }
+                    OutlinedButton(onClick = {
+                        byoBaseUrl = "https://api.groq.com/openai/v1"
+                        byoModelId = "llama-3.3-70b-versatile"
+                        byoSttUrl = "https://api.groq.com/openai/v1"
+                        byoSttModel = "whisper-large-v3-turbo"
+                    }) { Text("Groq") }
+                    OutlinedButton(onClick = {
+                        byoBaseUrl = "http://127.0.0.1:11434/v1"
+                        byoModelId = "qwen2.5:3b"
+                    }) { Text("Local Ollama") }
+                }
+            }
+        }
+
+        item {
+            EditorialCard {
+                Text(
+                    text = "Cloud LLM Endpoint",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = byoBaseUrl,
+                    onValueChange = { byoBaseUrl = it },
+                    label = { Text("LLM Base URL (OpenAI-compatible)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("byo_base_url_input")
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = byoModelId,
+                    onValueChange = { byoModelId = it },
+                    label = { Text("LLM Model ID") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("byo_model_id_input")
+                )
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = "Cloud Voice (STT) Endpoint",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = byoSttUrl,
+                    onValueChange = { byoSttUrl = it },
+                    label = { Text("Voice STT Base URL (OpenAI / Groq Whisper API)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = byoSttModel,
+                    onValueChange = { byoSttModel = it },
+                    label = { Text("Voice STT Model ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                Spacer(Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it },
+                    label = {
+                        Text(
+                            if (settings.hasByoApiKey) {
+                                "API Key (Saved & Keystore-Encrypted — enter to replace)"
+                            } else {
+                                "BYO API Key (leave blank for Local Ollama)"
+                            }
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = "Toggle key visibility"
+                            )
+                        }
+                    },
+                    visualTransformation = if (showApiKey) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("byo_api_key_input")
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveByo(
+                                byoBaseUrl,
+                                byoModelId,
+                                byoSttUrl,
+                                byoSttModel,
+                                apiKeyDraft.takeIf { it.isNotBlank() }
+                            )
+                            apiKeyDraft = ""
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_byo_config_button")
+                    ) {
+                        Text("Save Config")
+                    }
+                    OutlinedButton(
+                        onClick = { onTestConnection(byoBaseUrl, apiKeyDraft) },
+                        enabled = !testingConnection,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("test_byo_connection_button")
+                    ) {
+                        if (testingConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Test Endpoint")
+                    }
+                }
+
+                if (settings.hasByoApiKey) {
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = onClearApiKey) {
+                        Text("Clear saved API key", color = RecruitTapeTokens.colors.removedInk)
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelCatalogCard(
+    model: LocalModelEntity,
+    isActiveSelected: Boolean,
+    hardware: DeviceHardwareProfile?,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onUseModel: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val compat = hardware?.let { HardwareInspector.evaluateModel(model, it) }
+    val isReady = model.status == ModelStatus.READY || model.status == ModelStatus.LOADED
+    val progress = if (model.sizeBytes > 0) {
+        (model.downloadedBytes.toFloat() / model.sizeBytes.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    EditorialCard(
+        borderColor = if (isActiveSelected && isReady) {
+            RecruitTapeTokens.colors.addedInk.copy(alpha = 0.65f)
+        } else {
+            RecruitTapeTokens.colors.hairline
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = model.name,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${model.family} · ${model.quantization} · ${formatFileSize(model.sizeBytes)} · ≥${model.minRamGb} GB RAM",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isReady || model.status == ModelStatus.PAUSED || model.status == ModelStatus.FAILED) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete model file",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = model.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (isActiveSelected && isReady) {
+                EditorialBadge(
+                    label = "ACTIVE ENGINE",
+                    contentColor = RecruitTapeTokens.colors.addedInk,
+                    containerColor = RecruitTapeTokens.colors.addedContainer,
+                    mono = true
+                )
+            } else if (isReady) {
+                EditorialBadge(
+                    label = "READY OFFLINE",
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    mono = true
+                )
+            }
+
+            if (model.checksumVerified) {
+                EditorialBadge(
+                    label = "VERIFIED",
+                    contentColor = RecruitTapeTokens.colors.addedInk,
+                    containerColor = RecruitTapeTokens.colors.addedContainer,
+                    mono = true
+                )
+            }
+
+            when (compat) {
+                ModelCompatibility.RECOMMENDED -> EditorialBadge(
+                    label = "RECOMMENDED",
+                    contentColor = RecruitTapeTokens.colors.studioAccent,
+                    containerColor = RecruitTapeTokens.colors.studioAccentContainer,
+                    mono = true
+                )
+                ModelCompatibility.HIGH_RAM_WARNING -> EditorialBadge(
+                    label = "HIGH RAM",
+                    contentColor = RecruitTapeTokens.colors.modifiedInk,
+                    containerColor = RecruitTapeTokens.colors.modifiedContainer,
+                    mono = true
+                )
+                else -> {}
+            }
+        }
+
+        if (model.status == ModelStatus.DOWNLOADING || model.status == ModelStatus.PAUSED || model.status == ModelStatus.VERIFYING) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { if (model.status == ModelStatus.VERIFYING) 1f else progress },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = when (model.status) {
+                    ModelStatus.VERIFYING -> "Verifying & extracting model files…"
+                    ModelStatus.PAUSED -> "Paused · ${formatFileSize(model.downloadedBytes)} / ${formatFileSize(model.sizeBytes)}"
+                    else -> "${(progress * 100).toInt()}% · ${formatFileSize(model.downloadedBytes)} / ${formatFileSize(model.sizeBytes)} · Status bar active"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (!model.errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = model.errorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = RecruitTapeTokens.colors.removedInk
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            when {
+                model.status == ModelStatus.NOT_DOWNLOADED || model.status == ModelStatus.FAILED -> {
+                    Button(
+                        onClick = onDownload,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("download_model_${model.id}")
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (model.status == ModelStatus.FAILED) "Retry Download" else "Download")
+                    }
+                }
+                model.status == ModelStatus.DOWNLOADING -> {
+                    OutlinedButton(
+                        onClick = onPause,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("pause_model_${model.id}")
+                    ) {
+                        Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pause")
+                    }
+                }
+                model.status == ModelStatus.PAUSED -> {
+                    Button(
+                        onClick = onDownload,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("resume_model_${model.id}")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Resume")
+                    }
+                }
+                model.status == ModelStatus.VERIFYING -> {
+                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.height(48.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Preparing…")
+                    }
+                }
+                isReady && !isActiveSelected -> {
+                    Button(
+                        onClick = onUseModel,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RecruitTapeTokens.colors.studioAccent,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("use_model_${model.id}")
+                    ) {
+                        Text("Use This Model")
+                    }
+                }
+                isReady && isActiveSelected -> {
+                    OutlinedButton(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("active_model_${model.id}")
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = RecruitTapeTokens.colors.addedInk,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Active", color = RecruitTapeTokens.colors.addedInk)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,274 @@
+package com.example.data
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Database(
+    entities = [
+        MeetingEntity::class,
+        VadSegmentEntity::class,
+        SpeakerEntity::class,
+        TranscriptSegmentEntity::class,
+        JobDescriptionEntity::class,
+        JdRequirementEntity::class,
+        RequirementDiffEntity::class,
+        LocalModelEntity::class,
+        SummaryTemplateEntity::class,
+        MeetingSummaryEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun meetingDao(): MeetingDao
+    abstract fun vadSegmentDao(): VadSegmentDao
+    abstract fun speakerDao(): SpeakerDao
+    abstract fun transcriptDao(): TranscriptDao
+    abstract fun jobDescriptionDao(): JobDescriptionDao
+    abstract fun jdRequirementDao(): JdRequirementDao
+    abstract fun requirementDiffDao(): RequirementDiffDao
+    abstract fun localModelDao(): LocalModelDao
+    abstract fun summaryTemplateDao(): SummaryTemplateDao
+    abstract fun meetingSummaryDao(): MeetingSummaryDao
+
+    companion object {
+        @Volatile
+        private var instance: AppDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `summary_templates` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `markdownSections` TEXT NOT NULL,
+                        `isBuiltIn` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `meeting_summaries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `meetingId` INTEGER NOT NULL,
+                        `templateId` TEXT NOT NULL,
+                        `templateTitle` TEXT NOT NULL,
+                        `markdownContent` TEXT NOT NULL,
+                        `modelUsed` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`meetingId`) REFERENCES `meetings`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_meeting_summaries_meetingId` ON `meeting_summaries` (`meetingId`)"
+                )
+            }
+        }
+
+        fun getInstance(context: Context): AppDatabase {
+            return instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "recruittape.db"
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
+            }
+        }
+    }
+}
+
+object SummaryTemplateSeeder {
+    const val DEFAULT_TEMPLATE_ID = "tpl_hiring_intake_qa"
+
+    fun builtInTemplates(): List<SummaryTemplateEntity> = listOf(
+        SummaryTemplateEntity(
+            id = "tpl_hiring_intake_qa",
+            title = "Hiring Intake & Q&A Brief",
+            description = "Captures role details, questions asked by the team, and exact clarifications from the hiring manager so you can update your JD manually.",
+            markdownSections = """
+## Meeting Overview
+Summarize the main purpose of this call and the role or topic discussed in 2–3 clear sentences.
+
+## Role Details & Manager Clarifications
+- Bullet every concrete detail, scope change, team context, level, location, or compensation/timeline detail clarified during the conversation.
+- Preserve exact tools, skills, years of experience, or constraints mentioned.
+
+## Questions Asked & Answers Given
+- Format each exchange clearly as **Q:** [question or follow-up asked] → **A:** [answer or clarification given, noting the speaker when clear].
+
+## Must-Haves vs. Nice-to-Haves Mentioned
+- List skills, experience, or traits explicitly called essential vs. optional/bonus.
+- Note anything explicitly ruled out or deprioritized.
+
+## Decisions & Open Follow-Ups
+- List concrete agreements reached and any open questions that still need follow-up.
+            """.trimIndent(),
+            isBuiltIn = true,
+            updatedAt = 3L
+        ),
+        SummaryTemplateEntity(
+            id = "tpl_standard_notes",
+            title = "Standard Meeting Notes",
+            description = "Clean, Meetily-style general meeting minutes with executive overview, topics discussed, decisions, and action items.",
+            markdownSections = """
+## Executive Summary
+A concise 2–3 sentence overview of the conversation and main outcome.
+
+## Key Discussion Topics
+- Group the conversation into clear topic-by-topic takeaways with concrete details.
+
+## Decisions Made
+- Bullet every agreement, priority shift, or conclusion reached during the meeting.
+
+## Action Items & Owners
+- List each next step, who owns it (if mentioned), and any timeline discussed.
+
+## Open Questions
+- List unresolved questions or items parked for a follow-up call.
+            """.trimIndent(),
+            isBuiltIn = true,
+            updatedAt = 2L
+        ),
+        SummaryTemplateEntity(
+            id = "tpl_qa_clarifications",
+            title = "Q&A & Clarifications Only",
+            description = "Focused strictly on every question, follow-up, and direct answer given during the meeting—ideal for quick JD updates.",
+            markdownSections = """
+## Call Context
+One short sentence describing what this meeting was about.
+
+## Questions & Exact Answers
+- Capture every question and follow-up raised by anyone in the room, paired with the exact clarification or answer provided.
+
+## Changes & Updates Mentioned
+- List anything the speakers explicitly said should be added, updated, or removed.
+
+## Unresolved Items
+- Questions that did not receive a final answer yet.
+            """.trimIndent(),
+            isBuiltIn = true,
+            updatedAt = 1L
+        )
+    )
+}
+
+object ModelCatalogSeeder {
+    val obsoleteIds: List<String> = listOf(
+        "parakeet-tdt-ctc-110m-int8",
+        "whisper-tiny",
+        "qwen2.5-1.5b-q4"
+    )
+
+    fun defaultCatalog(): List<LocalModelEntity> = listOf(
+        // Voice Models (4 curated high-accuracy engines)
+        LocalModelEntity(
+            id = "parakeet-tdt-0.6b-v3-int8",
+            kind = ModelKind.PARAKEET_ONNX,
+            name = "Parakeet TDT 0.6B",
+            family = "NVIDIA Parakeet ONNX",
+            quantization = "INT8",
+            sizeBytes = 671_088_640L,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+            minRamGb = 4,
+            description = "Fast, high-accuracy on-device speech recognition (~640 MB) with automatic punctuation.",
+            isRecommended = true
+        ),
+        LocalModelEntity(
+            id = "whisper-base",
+            kind = ModelKind.WHISPER_GGML,
+            name = "Whisper Base",
+            family = "whisper.cpp",
+            quantization = "GGML F16",
+            sizeBytes = 147_951_465L,
+            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+            minRamGb = 4,
+            description = "Balanced offline transcription (~142 MB). Fast turnaround with solid intake clarity.",
+            isRecommended = false
+        ),
+        LocalModelEntity(
+            id = "whisper-small",
+            kind = ModelKind.WHISPER_GGML,
+            name = "Whisper Small",
+            family = "whisper.cpp",
+            quantization = "GGML F16",
+            sizeBytes = 487_601_967L,
+            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+            minRamGb = 6,
+            description = "High-accuracy offline transcription (~466 MB). Strong technical jargon & accent fidelity.",
+            isRecommended = false
+        ),
+        LocalModelEntity(
+            id = "whisper-medium",
+            kind = ModelKind.WHISPER_GGML,
+            name = "Whisper Medium",
+            family = "whisper.cpp",
+            quantization = "GGML F16",
+            sizeBytes = 1_533_774_781L,
+            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
+            minRamGb = 8,
+            description = "Maximum local speech fidelity (~1.5 GB). Best suited for 8–12 GB RAM devices.",
+            isRecommended = false
+        ),
+        // Language Models (4 curated 2B–4B GGUF engines for JD diff analysis)
+        LocalModelEntity(
+            id = "gemma-2-2b-q4",
+            kind = ModelKind.LLM_GGUF,
+            name = "Gemma 2 2B Instruct",
+            family = "llama.cpp",
+            quantization = "Q4_K_M · 2B",
+            sizeBytes = 1_708_000_000L,
+            downloadUrl = "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
+            minRamGb = 6,
+            description = "Compact 2B parameter local model (~1.6 GB). Crisp summarization and JD reasoning.",
+            isRecommended = false
+        ),
+        LocalModelEntity(
+            id = "llama-3.2-3b-q4",
+            kind = ModelKind.LLM_GGUF,
+            name = "Llama 3.2 3B Instruct",
+            family = "llama.cpp",
+            quantization = "Q4_K_M · 3B",
+            sizeBytes = 2_019_377_696L,
+            downloadUrl = "https://huggingface.co/hugging-quants/Llama-3.2-3B-Instruct-Q4_K_M-GGUF/resolve/main/llama-3.2-3b-instruct-q4_k_m.gguf",
+            minRamGb = 8,
+            description = "Meta 3B instruct model (~2.0 GB). Strong conversational nuance on hiring calls.",
+            isRecommended = false
+        ),
+        LocalModelEntity(
+            id = "qwen2.5-3b-q4",
+            kind = ModelKind.LLM_GGUF,
+            name = "Qwen 2.5 3B Instruct",
+            family = "llama.cpp",
+            quantization = "Q4_K_M · 3B",
+            sizeBytes = 2_104_932_736L,
+            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            minRamGb = 8,
+            description = "Recommended 3B analyst (~2.0 GB). Reliable structured JSON extraction for JD diffs.",
+            isRecommended = true
+        ),
+        LocalModelEntity(
+            id = "qwen3.5-4b-q4",
+            kind = ModelKind.LLM_GGUF,
+            name = "Qwen 3.5 4B",
+            family = "llama.cpp",
+            quantization = "Q4_K_M · 4B",
+            sizeBytes = 2_740_000_000L,
+            downloadUrl = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+            minRamGb = 8,
+            description = "Flagship 4B local reasoning model (~2.7 GB). Deepest JD requirement comparison.",
+            isRecommended = false
+        )
+    )
+}

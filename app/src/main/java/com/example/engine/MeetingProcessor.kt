@@ -1,0 +1,292 @@
+package com.example.engine
+
+import android.content.Context
+import android.util.Log
+import com.example.audio.AcousticDiarizer
+import com.example.audio.VadWindow
+import com.example.audio.WavFileWriter
+import com.example.data.InferenceEngineMode
+import com.example.data.MeetingProcessingState
+import com.example.data.ModelKind
+import com.example.data.ModelStatus
+import com.example.data.RecruitTapeRepository
+import com.example.data.SettingsRepository
+import com.example.data.SpeakerEntity
+import com.example.data.TranscriptSegmentEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val TAG = "MeetingProcessor"
+
+/**
+ * Post-meeting processing orchestrator:
+ * 1. Reads VAD speech segments (skipping long silence while retaining original timestamps).
+ * 2. Loads active Whisper GGML model (or routes to BYO Whisper endpoint).
+ * 3. Transcribes each merged speech window.
+ * 4. Runs AcousticDiarizer to separate Speaker 1 / Speaker 2.
+ * 5. Persists transcript & speakers to Room and unloads Whisper to reclaim RAM.
+ */
+class MeetingProcessor(
+    private val context: Context,
+    private val repository: RecruitTapeRepository,
+    private val settingsRepository: SettingsRepository,
+    private val localBridge: LocalInferenceBridge,
+    private val byoApiClient: ByoApiClient,
+    private val downloadManager: ModelDownloadManager
+) {
+    suspend fun processMeeting(
+        meetingId: Long,
+        onStatusUpdate: (String) -> Unit = {}
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        var loadedVoiceKind: String? = null
+        try {
+            val meeting = repository.getMeetingById(meetingId)
+                ?: return@withContext Result.failure(IllegalArgumentException("Meeting not found."))
+            val pcmFile = File(meeting.pcm16kFilePath)
+            if (!pcmFile.exists() || pcmFile.length() <= 44L) {
+                return@withContext Result.failure(
+                    IllegalStateException("16 kHz audio file is missing on disk.")
+                )
+            }
+
+            val settings = settingsRepository.getCurrentSettings()
+            repository.updateMeetingProcessingState(
+                meetingId,
+                MeetingProcessingState.TRANSCRIBING,
+                "Preparing speech segments…"
+            )
+            onStatusUpdate("Preparing speech segments…")
+
+            // Merge close VAD windows into ~8-22 second chunks so STT preserves sentence context
+            val rawVad = repository.getVadSegments(meetingId)
+            val speechChunks = buildTranscriptionChunks(
+                vadWindows = rawVad.map { VadWindow(it.startMs, it.endMs, it.avgRmsDb, it.isBookmarked) },
+                totalDurationMs = meeting.durationMs
+            )
+
+            // Resolve active transcription engine from user selection
+            val useLocal = settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE
+            val byoKey = if (!useLocal) settingsRepository.getDecryptedByoApiKey() else ""
+            var activeLocalVoiceKind: String? = null
+
+            if (useLocal) {
+                val voiceModel = repository.resolveLocalVoiceModel(settings.selectedLocalVoiceModelId)
+                    ?: throw IllegalStateException(
+                        "No local Voice model is downloaded. Open Settings → Local Models to download Parakeet TDT 0.6B or Whisper, or switch Voice to Cloud BYO."
+                    )
+                var modelPath = voiceModel.localFilePath
+                    ?: throw IllegalStateException("Selected Voice model (${voiceModel.name}) has no local file path.")
+
+                if (voiceModel.kind == ModelKind.PARAKEET_ONNX) {
+                    val fileOrDir = File(modelPath)
+                    if (fileOrDir.isFile && fileOrDir.name.endsWith(".tar.bz2")) {
+                        onStatusUpdate("Extracting ${voiceModel.name} ONNX bundle…")
+                        repository.updateMeetingProcessingState(
+                            meetingId,
+                            MeetingProcessingState.TRANSCRIBING,
+                            "Extracting ${voiceModel.name}…"
+                        )
+                        val extractRoot = File(File(context.filesDir, "models"), "${voiceModel.id}_onnx")
+                        val extractedDir = downloadManager.extractTarBz2Bundle(fileOrDir, extractRoot)
+                        modelPath = extractedDir.absolutePath
+                        repository.upsertModel(voiceModel.copy(localFilePath = modelPath))
+                        runCatching { fileOrDir.delete() }
+                    }
+                    onStatusUpdate("Loading ${voiceModel.name} into RAM…")
+                    repository.updateMeetingProcessingState(
+                        meetingId,
+                        MeetingProcessingState.TRANSCRIBING,
+                        "Loading ${voiceModel.name}…"
+                    )
+                    localBridge.loadParakeetModel(modelPath).getOrThrow()
+                    repository.markModelLoaded(voiceModel)
+                    activeLocalVoiceKind = ModelKind.PARAKEET_ONNX
+                    loadedVoiceKind = ModelKind.PARAKEET_ONNX
+                } else {
+                    onStatusUpdate("Loading ${voiceModel.name} into RAM…")
+                    repository.updateMeetingProcessingState(
+                        meetingId,
+                        MeetingProcessingState.TRANSCRIBING,
+                        "Loading ${voiceModel.name}…"
+                    )
+                    localBridge.loadWhisperModel(modelPath).getOrThrow()
+                    repository.markModelLoaded(voiceModel)
+                    activeLocalVoiceKind = ModelKind.WHISPER_GGML
+                    loadedVoiceKind = ModelKind.WHISPER_GGML
+                }
+            }
+
+            val tempDir = File(context.cacheDir, "stt_slices").apply { mkdirs() }
+            val transcribedInputs = mutableListOf<AcousticDiarizer.AcousticSegmentInput>()
+
+            speechChunks.forEachIndexed { index, chunk ->
+                val progressLabel = "Transcribing segment ${index + 1} of ${speechChunks.size}…"
+                onStatusUpdate(progressLabel)
+                repository.updateMeetingProcessingState(
+                    meetingId,
+                    MeetingProcessingState.TRANSCRIBING,
+                    progressLabel
+                )
+
+                val sliceFile = File(tempDir, "slice_${meetingId}_$index.wav")
+                val sliced = WavFileWriter.slice16kMonoWav(
+                    sourceFile = pcmFile,
+                    targetFile = sliceFile,
+                    startMs = chunk.startMs,
+                    endMs = chunk.endMs
+                )
+                if (!sliced) return@forEachIndexed
+
+                try {
+                    val text = if (useLocal) {
+                        if (activeLocalVoiceKind == ModelKind.PARAKEET_ONNX) {
+                            localBridge.transcribeWavWithParakeet(sliceFile.absolutePath).getOrThrow()
+                        } else {
+                            localBridge.transcribeWavFile(sliceFile.absolutePath, "en").getOrThrow()
+                        }
+                    } else {
+                        byoApiClient.transcribeWavSegment(
+                            baseUrl = settings.byoSttBaseUrl,
+                            modelId = settings.byoSttModelId,
+                            apiKey = byoKey,
+                            wavFile = sliceFile
+                        ).getOrThrow()
+                    }
+
+                    val cleaned = text.replace(Regex("\\s+"), " ").trim()
+                    if (cleaned.isNotEmpty() && cleaned != "[BLANK_AUDIO]") {
+                        transcribedInputs.add(
+                            AcousticDiarizer.AcousticSegmentInput(
+                                startMs = chunk.startMs,
+                                endMs = chunk.endMs,
+                                text = cleaned
+                            )
+                        )
+                    }
+                } finally {
+                    runCatching { sliceFile.delete() }
+                }
+            }
+
+            if (transcribedInputs.isEmpty()) {
+                throw IllegalStateException(
+                    "No intelligible speech detected in this recording. Check microphone placement near laptop speakers or lower VAD threshold."
+                )
+            }
+
+            // Stage 2: Acoustic Speaker Diarization
+            onStatusUpdate("Running acoustic speaker diarization…")
+            repository.updateMeetingProcessingState(
+                meetingId,
+                MeetingProcessingState.DIARIZING,
+                "Separating speakers…"
+            )
+
+            val diarized = AcousticDiarizer.autoDetectAndDiarize(
+                pcm16kWavFile = pcmFile,
+                segments = transcribedInputs,
+                maxSpeakers = 6
+            )
+
+            val existingSpeakers = repository.getSpeakers(meetingId).associateBy { it.speakerKey }
+            val speakerKeys = diarized.map { it.speakerKey }.distinct()
+            val speakersToSave = speakerKeys.mapIndexed { idx, key ->
+                existingSpeakers[key] ?: SpeakerEntity(
+                    meetingId = meetingId,
+                    speakerKey = key,
+                    displayName = "Speaker ${idx + 1}",
+                    roleTag = "",
+                    colorIndex = idx
+                )
+            }
+
+            val segmentsToSave = diarized.map {
+                TranscriptSegmentEntity(
+                    meetingId = meetingId,
+                    speakerKey = it.speakerKey,
+                    startMs = it.startMs,
+                    endMs = it.endMs,
+                    text = it.text
+                )
+            }
+
+            repository.saveTranscriptAndSpeakers(meetingId, speakersToSave, segmentsToSave)
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            repository.updateMeetingProcessingState(
+                meetingId,
+                MeetingProcessingState.RECORDED,
+                "Processing cancelled"
+            )
+            throw ce
+        } catch (e: Exception) {
+            Log.e(TAG, "Meeting processing failed", e)
+            val msg = e.localizedMessage ?: "Processing failed."
+            repository.updateMeetingProcessingState(
+                meetingId = meetingId,
+                state = MeetingProcessingState.ERROR,
+                message = null,
+                error = msg
+            )
+            Result.failure(e)
+        } finally {
+            // Unload local voice model after batch processing to keep RAM free for LLM analysis
+            when (loadedVoiceKind) {
+                ModelKind.PARAKEET_ONNX -> {
+                    localBridge.unloadParakeetModel()
+                    repository.unloadModelsOfKind(ModelKind.PARAKEET_ONNX)
+                }
+                ModelKind.WHISPER_GGML -> {
+                    localBridge.unloadWhisperModel()
+                    repository.unloadModelsOfKind(ModelKind.WHISPER_GGML)
+                }
+            }
+        }
+    }
+
+    /**
+     * Merges adjacent VAD windows separated by < 1.2s up to 22s max chunk length,
+     * skipping long silent stretches while preserving original timeline offsets.
+     */
+    private fun buildTranscriptionChunks(
+        vadWindows: List<VadWindow>,
+        totalDurationMs: Long
+    ): List<VadWindow> {
+        if (vadWindows.isEmpty()) {
+            // Fallback: chunk whole recording into 20-second segments
+            val chunks = mutableListOf<VadWindow>()
+            var pos = 0L
+            while (pos < totalDurationMs) {
+                val end = (pos + 20_000L).coerceAtMost(totalDurationMs)
+                if (end - pos >= 400L) {
+                    chunks.add(VadWindow(pos, end, -30f))
+                }
+                pos = end
+            }
+            return chunks
+        }
+
+        val merged = mutableListOf<VadWindow>()
+        var currentStart = vadWindows.first().startMs
+        var currentEnd = vadWindows.first().endMs
+        var currentDb = vadWindows.first().avgRmsDb
+
+        for (i in 1 until vadWindows.size) {
+            val next = vadWindows[i]
+            val gap = next.startMs - currentEnd
+            val combinedLen = next.endMs - currentStart
+            if (gap <= 1_200L && combinedLen <= 22_000L) {
+                currentEnd = maxOf(currentEnd, next.endMs)
+            } else {
+                merged.add(VadWindow(currentStart, currentEnd, currentDb))
+                currentStart = next.startMs
+                currentEnd = next.endMs
+                currentDb = next.avgRmsDb
+            }
+        }
+        merged.add(VadWindow(currentStart, currentEnd, currentDb))
+        return merged
+    }
+}

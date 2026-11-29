@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">RecruitTape</string>
+    <string name="nav_record">Record</string>
+    <string name="nav_meetings">Meetings</string>
+    <string name="nav_jd_studio">JD Studio</string>
+    <string name="nav_models">Settings</string>
+    <string name="recording_channel_name">Active Meeting Recording</string>
+    <string name="recording_channel_description">Persistent status while RecruitTape records audio in the background</string>
+    <string name="recording_notification_title">RecruitTape — Recording</string>
+    <string name="recording_notification_paused">RecruitTape — Paused</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_stop">Stop</string>
+    <string name="consent_reminder_title">Desk Setup &amp; Participant Consent</string>
+    <string name="consent_reminder_body">Place phone near laptop speakers without headphones and confirm permission from all participants before recording.</string>
+</resources>

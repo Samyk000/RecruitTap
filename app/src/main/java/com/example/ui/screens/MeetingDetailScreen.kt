@@ -1,0 +1,1016 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Transcribe
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.PlaybackState
+import com.example.audio.formatDurationClock
+import com.example.data.SpeakerEntity
+import com.example.data.SummaryTemplateEntity
+import com.example.data.TranscriptSegmentEntity
+import com.example.ui.components.EditorialBadge
+import com.example.ui.components.EditorialCard
+import com.example.ui.components.InlineStatusBanner
+import com.example.ui.components.MarkdownSummaryView
+import com.example.ui.components.TemplateManagerSheet
+import com.example.ui.components.VadPlaybackTimeline
+import com.example.ui.theme.RecruitTapeTokens
+import com.example.ui.theme.TelemetryMonoFamily
+import com.example.ui.viewmodel.MeetingDetailState
+import com.example.ui.viewmodel.MeetingsViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class MeetingDetailTab(val label: String) {
+    TRANSCRIPT("Transcript"),
+    SUMMARY("Summary")
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun MeetingDetailScreen(
+    viewModel: MeetingsViewModel,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val detail by viewModel.detailState.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val templates by viewModel.summaryTemplates.collectAsStateWithLifecycle()
+    val defaultTemplateId by viewModel.defaultTemplateId.collectAsStateWithLifecycle()
+    val meeting = detail.meeting
+
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
+
+    LaunchedEffect(meeting?.archiveFilePath) {
+        meeting?.let { viewModel.loadAudioForMeeting(it) }
+    }
+
+    var activeTab by remember(meeting?.id) { mutableStateOf(MeetingDetailTab.TRANSCRIPT) }
+    var selectedTemplateId by remember(meeting?.id, defaultTemplateId, detail.summary?.templateId) {
+        mutableStateOf(detail.summary?.templateId ?: defaultTemplateId)
+    }
+    var showTemplateSheet by remember { mutableStateOf(false) }
+    var copyFeedback by remember { mutableStateOf<String?>(null) }
+
+    var editingSpeaker by remember { mutableStateOf<SpeakerEntity?>(null) }
+    var reassigningSegment by remember { mutableStateOf<TranscriptSegmentEntity?>(null) }
+    var editingSegmentText by remember { mutableStateOf<TranscriptSegmentEntity?>(null) }
+    var renamingMeeting by remember { mutableStateOf(false) }
+
+    if (meeting == null) {
+        Box(
+            modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    val dateSubtitle = remember(meeting.createdAt, meeting.durationMs) {
+        val d = SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault()).format(Date(meeting.createdAt))
+        "$d · ${formatDurationClock(meeting.durationMs)}"
+    }
+    val palette = RecruitTapeTokens.colors.speakerColors
+
+    // Dialogs
+    if (renamingMeeting) {
+        var titleDraft by remember(meeting.title) { mutableStateOf(meeting.title) }
+        AlertDialog(
+            onDismissRequest = { renamingMeeting = false },
+            title = { Text("Rename Meeting") },
+            text = {
+                OutlinedTextField(
+                    value = titleDraft,
+                    onValueChange = { titleDraft = it },
+                    label = { Text("Meeting title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.renameMeeting(meeting.id, titleDraft)
+                    renamingMeeting = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingMeeting = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editingSpeaker?.let { spk ->
+        var nameDraft by remember(spk.id) { mutableStateOf(spk.displayName) }
+        var roleDraft by remember(spk.id) { mutableStateOf(spk.roleTag) }
+        AlertDialog(
+            onDismissRequest = { editingSpeaker = null },
+            title = { Text("Name Speaker") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Updating this label renames ${spk.displayName} across the whole transcript and future summaries.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it },
+                        label = { Text("Name") },
+                        placeholder = { Text("e.g. Alex, Priya, Hiring Manager") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = roleDraft,
+                        onValueChange = { roleDraft = it },
+                        label = { Text("Role or Note (optional)") },
+                        placeholder = { Text("e.g. Hiring Manager, Tech Lead, Me") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Hiring Manager", "Me", "Team Member").forEach { quick ->
+                            FilterChip(
+                                selected = nameDraft == quick,
+                                onClick = { nameDraft = quick },
+                                label = { Text(quick) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.renameSpeaker(meeting.id, spk.speakerKey, nameDraft, roleDraft)
+                    editingSpeaker = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingSpeaker = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    reassigningSegment?.let { seg ->
+        AlertDialog(
+            onDismissRequest = { reassigningSegment = null },
+            title = { Text("Change Speaker for Turn") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "[${formatDurationClock(seg.startMs)}] \"${seg.text.take(90)}\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    detail.speakers.forEach { spk ->
+                        val pair = palette[spk.colorIndex % palette.size]
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.reassignSegmentSpeaker(seg.id, spk.speakerKey)
+                                    reassigningSegment = null
+                                },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (seg.speakerKey == spk.speakerKey) pair.second else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, pair.first.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "${spk.displayName}${if (spk.roleTag.isNotBlank()) " · ${spk.roleTag}" else ""}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = pair.first,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { reassigningSegment = null }) { Text("Close") }
+            }
+        )
+    }
+
+    editingSegmentText?.let { seg ->
+        var textDraft by remember(seg.id) { mutableStateOf(seg.text) }
+        AlertDialog(
+            onDismissRequest = { editingSegmentText = null },
+            title = { Text("Edit Transcript Line") },
+            text = {
+                OutlinedTextField(
+                    value = textDraft,
+                    onValueChange = { textDraft = it },
+                    label = { Text("Spoken text") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.updateSegmentText(seg.id, textDraft)
+                    editingSegmentText = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingSegmentText = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showTemplateSheet) {
+        TemplateManagerSheet(
+            templates = templates,
+            activeTemplateId = selectedTemplateId,
+            onSelectTemplate = { tplId ->
+                selectedTemplateId = tplId
+                viewModel.selectDefaultTemplate(tplId)
+            },
+            onSaveCustomTemplate = { existingId, title, desc, sections ->
+                viewModel.saveCustomTemplate(existingId, title, desc, sections) { savedId ->
+                    selectedTemplateId = savedId
+                }
+            },
+            onDuplicateTemplate = { source ->
+                viewModel.duplicateTemplate(source) { copy ->
+                    selectedTemplateId = copy.id
+                }
+            },
+            onDeleteCustomTemplate = { tplId ->
+                viewModel.deleteCustomTemplate(tplId)
+            },
+            onDismiss = { showTemplateSheet = false }
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Editorial Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("meeting_detail_back_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to meetings")
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { renamingMeeting = true }
+                    .padding(horizontal = 6.dp)
+            ) {
+                Text(
+                    text = dateSubtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = meeting.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = { renamingMeeting = true }) {
+                Icon(Icons.Outlined.Edit, contentDescription = "Rename meeting")
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+
+        // Compact Audio Player Strip
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            CompactAudioPlayerBar(
+                detail = detail,
+                playback = playback,
+                onTogglePlay = viewModel::togglePlayPause,
+                onSeek = { ms -> viewModel.seekTo(ms, autoPlay = false) },
+                onCycleSpeed = viewModel::cyclePlaybackSpeed
+            )
+        }
+        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+
+        // Segmented Switcher: Transcript | Summary
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                MeetingDetailTab.entries.forEachIndexed { idx, tab ->
+                    val label = when (tab) {
+                        MeetingDetailTab.TRANSCRIPT -> if (detail.transcript.isNotEmpty()) {
+                            "Transcript (${detail.transcript.size})"
+                        } else {
+                            "Transcript"
+                        }
+                        MeetingDetailTab.SUMMARY -> if (detail.summary != null) {
+                            "Summary · Ready"
+                        } else {
+                            "Summary"
+                        }
+                    }
+                    SegmentedButton(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        shape = SegmentedButtonDefaults.itemShape(idx, MeetingDetailTab.entries.size),
+                        modifier = Modifier.testTag("meeting_tab_${tab.name.lowercase()}")
+                    ) {
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+
+        when (activeTab) {
+            MeetingDetailTab.TRANSCRIPT -> TranscriptTabContent(
+                detail = detail,
+                playback = playback,
+                onProcess = { viewModel.processMeeting(meeting.id) },
+                onCancelProcess = viewModel::cancelProcessing,
+                onSwitchToSummary = { activeTab = MeetingDetailTab.SUMMARY },
+                onEditSpeaker = { editingSpeaker = it },
+                onReassignSegment = { reassigningSegment = it },
+                onEditSegmentText = { editingSegmentText = it },
+                onSeekPlay = { ms -> viewModel.seekTo(ms, autoPlay = true) }
+            )
+
+            MeetingDetailTab.SUMMARY -> SummaryTabContent(
+                detail = detail,
+                templates = templates,
+                selectedTemplateId = selectedTemplateId,
+                copyFeedback = copyFeedback,
+                onDismissCopyFeedback = { copyFeedback = null },
+                onSelectTemplate = { tplId ->
+                    selectedTemplateId = tplId
+                    viewModel.selectDefaultTemplate(tplId)
+                },
+                onManageTemplates = { showTemplateSheet = true },
+                onGenerateSummary = { viewModel.generateSummary(meeting.id, selectedTemplateId) },
+                onCancelSummary = viewModel::cancelSummarization,
+                onDismissSummaryError = viewModel::clearSummaryError,
+                onGoTranscribeFirst = {
+                    activeTab = MeetingDetailTab.TRANSCRIPT
+                    if (!detail.isProcessing) viewModel.processMeeting(meeting.id)
+                },
+                onCopyNotes = {
+                    val md = detail.summary?.markdownContent ?: return@SummaryTabContent
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("${meeting.title} Summary", md))
+                    copyFeedback = "Copied meeting summary to clipboard."
+                },
+                onShareNotes = {
+                    val exportMd = viewModel.buildExportMarkdown(detail)
+                    if (exportMd.isNotBlank()) {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "${meeting.title} — Meeting Notes")
+                            putExtra(Intent.EXTRA_TEXT, exportMd)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Meeting Notes"))
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactAudioPlayerBar(
+    detail: MeetingDetailState,
+    playback: PlaybackState,
+    onTogglePlay: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onCycleSpeed: () -> Unit
+) {
+    val totalMs = playback.durationMs.coerceAtLeast(detail.meeting?.durationMs ?: 0L)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        VadPlaybackTimeline(
+            durationMs = totalMs,
+            positionMs = playback.positionMs,
+            vadSegments = detail.vadSegments,
+            onSeek = onSeek
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "${formatDurationClock(playback.positionMs)} / ${formatDurationClock(totalMs)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(onClick = { onSeek((playback.positionMs - 10_000L).coerceAtLeast(0L)) }) {
+                    Icon(Icons.Default.Replay10, contentDescription = "Rewind 10 seconds")
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("playback_play_pause_button"),
+                    onClick = onTogglePlay
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+                IconButton(onClick = { onSeek(playback.positionMs + 10_000L) }) {
+                    Icon(Icons.Default.Forward10, contentDescription = "Forward 10 seconds")
+                }
+            }
+            OutlinedButton(
+                onClick = onCycleSpeed,
+                modifier = Modifier.height(36.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Text(
+                    text = "${playback.playbackSpeed}x",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily)
+                )
+            }
+        }
+        if (!playback.error.isNullOrBlank()) {
+            Text(
+                text = playback.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = RecruitTapeTokens.colors.removedInk
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TranscriptTabContent(
+    detail: MeetingDetailState,
+    playback: PlaybackState,
+    onProcess: () -> Unit,
+    onCancelProcess: () -> Unit,
+    onSwitchToSummary: () -> Unit,
+    onEditSpeaker: (SpeakerEntity) -> Unit,
+    onReassignSegment: (TranscriptSegmentEntity) -> Unit,
+    onEditSegmentText: (TranscriptSegmentEntity) -> Unit,
+    onSeekPlay: (Long) -> Unit
+) {
+    val meeting = detail.meeting ?: return
+    val speakerMap = remember(detail.speakers) { detail.speakers.associateBy { it.speakerKey } }
+    val palette = RecruitTapeTokens.colors.speakerColors
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Transcription Control Card
+        item {
+            EditorialCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Transcribe,
+                            contentDescription = null,
+                            tint = RecruitTapeTokens.colors.studioAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (detail.transcript.isEmpty()) "Transcribe Meeting" else "Transcript Ready",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    if (detail.isProcessing) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = detail.liveStatusMessage
+                        ?: if (detail.transcript.isEmpty()) {
+                            "Convert this recording into a timestamped transcript and automatically separate different speakers."
+                        } else {
+                            "${detail.speakers.size} speaker${if (detail.speakers.size == 1) "" else "s"} detected across ${detail.transcript.size} turns."
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!meeting.errorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    InlineStatusBanner(message = meeting.errorMessage, isError = true, onDismiss = {})
+                }
+
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (detail.isProcessing) {
+                        OutlinedButton(onClick = onCancelProcess, modifier = Modifier.height(46.dp)) {
+                            Text("Cancel")
+                        }
+                    } else {
+                        Button(
+                            onClick = onProcess,
+                            modifier = Modifier
+                                .height(46.dp)
+                                .testTag("process_meeting_button")
+                        ) {
+                            Text(if (detail.transcript.isEmpty()) "Transcribe & Separate Speakers" else "Re-Transcribe")
+                        }
+                    }
+
+                    if (detail.transcript.isNotEmpty() && !detail.isProcessing) {
+                        OutlinedButton(
+                            onClick = onSwitchToSummary,
+                            modifier = Modifier
+                                .height(46.dp)
+                                .testTag("go_to_summary_tab_button")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (detail.summary == null) "Summarize Call" else "View Summary")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Auto-Detected Speakers Directory
+        if (detail.speakers.isNotEmpty()) {
+            item {
+                EditorialCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Groups,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Speakers (${detail.speakers.size}) — Tap to Name",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Tap any speaker to give them a name (e.g. Hiring Manager, Alex). Tap a speaker chip on any turn below to reassign it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        detail.speakers.forEach { spk ->
+                            val (fg, bg) = palette[spk.colorIndex % palette.size]
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = bg,
+                                border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .clickable { onEditSpeaker(spk) }
+                                    .testTag("speaker_chip_${spk.speakerKey}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = spk.displayName, style = MaterialTheme.typography.labelLarge, color = fg)
+                                    if (spk.roleTag.isNotBlank()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "· ${spk.roleTag}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = fg.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Speaker-Separated Transcript Segments
+        items(detail.transcript, key = { it.id }) { segment ->
+            val speaker = speakerMap[segment.speakerKey]
+            val (spkFg, spkBg) = palette[(speaker?.colorIndex ?: 0) % palette.size]
+            val isPlayingNow = playback.positionMs in segment.startMs..segment.endMs
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("transcript_segment_${segment.id}"),
+                shape = MaterialTheme.shapes.medium,
+                color = if (isPlayingNow) {
+                    RecruitTapeTokens.colors.studioAccentContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isPlayingNow) {
+                        RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.45f)
+                    } else {
+                        RecruitTapeTokens.colors.hairline
+                    }
+                )
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EditorialBadge(
+                                label = speaker?.displayName ?: segment.speakerKey,
+                                contentColor = spkFg,
+                                containerColor = spkBg,
+                                modifier = Modifier.clickable { onReassignSegment(segment) }
+                            )
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable { onSeekPlay(segment.startMs) }
+                            ) {
+                                Text(
+                                    text = formatDurationClock(segment.startMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onEditSegmentText(segment) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Edit transcript line",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = segment.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (isPlayingNow) FontWeight.Medium else FontWeight.Normal
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.clickable { onSeekPlay(segment.startMs) }
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SummaryTabContent(
+    detail: MeetingDetailState,
+    templates: List<SummaryTemplateEntity>,
+    selectedTemplateId: String,
+    copyFeedback: String?,
+    onDismissCopyFeedback: () -> Unit,
+    onSelectTemplate: (String) -> Unit,
+    onManageTemplates: () -> Unit,
+    onGenerateSummary: () -> Unit,
+    onCancelSummary: () -> Unit,
+    onDismissSummaryError: () -> Unit,
+    onGoTranscribeFirst: () -> Unit,
+    onCopyNotes: () -> Unit,
+    onShareNotes: () -> Unit
+) {
+    val activeTemplate = templates.firstOrNull { it.id == selectedTemplateId } ?: templates.firstOrNull()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (!copyFeedback.isNullOrBlank()) {
+            item {
+                InlineStatusBanner(
+                    message = copyFeedback,
+                    isError = false,
+                    onDismiss = onDismissCopyFeedback
+                )
+            }
+        }
+
+        if (!detail.summaryError.isNullOrBlank()) {
+            item {
+                InlineStatusBanner(
+                    message = detail.summaryError,
+                    isError = true,
+                    onDismiss = onDismissSummaryError
+                )
+            }
+        }
+
+        // Template Picker & Generate Control Card
+        item {
+            EditorialCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = null,
+                            tint = RecruitTapeTokens.colors.studioAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(text = "Summary Template", style = MaterialTheme.typography.titleSmall)
+                    }
+                    TextButton(
+                        onClick = onManageTemplates,
+                        modifier = Modifier.testTag("manage_templates_button")
+                    ) {
+                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Edit / New")
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    templates.forEach { tpl ->
+                        FilterChip(
+                            selected = tpl.id == selectedTemplateId,
+                            onClick = { onSelectTemplate(tpl.id) },
+                            label = { Text(tpl.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("summary_template_chip_${tpl.id}")
+                        )
+                    }
+                }
+
+                if (activeTemplate != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = activeTemplate.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                when {
+                    detail.transcript.isEmpty() -> {
+                        Button(
+                            onClick = onGoTranscribeFirst,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("Transcribe Audio First")
+                        }
+                    }
+
+                    detail.isSummarizing -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = detail.summaryStatusMessage ?: "Generating structured summary…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(onClick = onCancelSummary, modifier = Modifier.height(40.dp)) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = onGenerateSummary,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RecruitTapeTokens.colors.studioAccent,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("generate_summary_button")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (detail.summary == null) "Generate Summary" else "Regenerate with Template")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Rendered Meetily-Style Structured Notes Sheet
+        val summary = detail.summary
+        if (summary != null) {
+            item {
+                EditorialCard(containerColor = MaterialTheme.colorScheme.surface) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EditorialBadge(
+                            label = summary.templateTitle.uppercase(),
+                            contentColor = RecruitTapeTokens.colors.addedInk,
+                            containerColor = RecruitTapeTokens.colors.addedContainer,
+                            mono = true
+                        )
+                        EditorialBadge(
+                            label = summary.modelUsed,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            mono = true
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    MarkdownSummaryView(markdown = summary.markdownContent)
+
+                    Spacer(Modifier.height(18.dp))
+                    HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                    Spacer(Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCopyNotes,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("copy_summary_button")
+                        ) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy Notes")
+                        }
+                        Button(
+                            onClick = onShareNotes,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("share_summary_button")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share / Export")
+                        }
+                    }
+                }
+            }
+        } else if (detail.transcript.isNotEmpty() && !detail.isSummarizing) {
+            item {
+                EditorialCard {
+                    Text(
+                        text = "Ready to condense this conversation",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Tap Generate Summary above to turn the multi-speaker transcript into clean section-wise notes—capturing every question, follow-up, and manager clarification so you can update your JD manually.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}

@@ -1,0 +1,331 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.AppContainer
+import com.example.data.AppSettings
+import com.example.data.InferenceEngineMode
+import com.example.data.LocalModelEntity
+import com.example.data.ModelKind
+import com.example.data.ModelStatus
+import com.example.data.RecruitTapeRepository
+import com.example.data.SettingsRepository
+import com.example.data.SummaryTemplateEntity
+import com.example.data.SummaryTemplateSeeder
+import com.example.engine.ByoApiClient
+import com.example.engine.DeviceHardwareProfile
+import com.example.engine.HardwareInspector
+import com.example.engine.LocalInferenceBridge
+import com.example.engine.ModelDownloadManager
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class ModelsUiFeedback(
+    val busyModelId: String? = null,
+    val testingConnection: Boolean = false,
+    val bannerMessage: String? = null,
+    val isError: Boolean = false
+)
+
+class ModelsViewModel(
+    private val repository: RecruitTapeRepository,
+    private val settingsRepository: SettingsRepository,
+    private val downloadManager: ModelDownloadManager,
+    private val localBridge: LocalInferenceBridge,
+    private val byoApiClient: ByoApiClient
+) : ViewModel() {
+
+    val models: StateFlow<List<LocalModelEntity>> = repository.localModels.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AppSettings()
+    )
+
+    val summaryTemplates: StateFlow<List<SummaryTemplateEntity>> = repository.summaryTemplates.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = SummaryTemplateSeeder.builtInTemplates()
+    )
+
+    private val _hardwareProfile = MutableStateFlow<DeviceHardwareProfile?>(null)
+    val hardwareProfile: StateFlow<DeviceHardwareProfile?> = _hardwareProfile.asStateFlow()
+
+    private val _feedback = MutableStateFlow(ModelsUiFeedback())
+    val feedback: StateFlow<ModelsUiFeedback> = _feedback.asStateFlow()
+
+    fun refreshHardwareProfile(context: Context) {
+        _hardwareProfile.value = HardwareInspector.inspect(context)
+    }
+
+    fun clearBanner() {
+        _feedback.value = _feedback.value.copy(bannerMessage = null, isError = false)
+    }
+
+    fun startOrResumeDownload(model: LocalModelEntity) {
+        clearBanner()
+        downloadManager.startOrResumeDownload(model)
+    }
+
+    fun pauseDownload(modelId: String) {
+        downloadManager.pauseDownload(modelId)
+    }
+
+    fun deleteModel(model: LocalModelEntity) {
+        viewModelScope.launch {
+            when (model.kind) {
+                ModelKind.WHISPER_GGML -> localBridge.unloadWhisperModel()
+                ModelKind.PARAKEET_ONNX -> localBridge.unloadParakeetModel()
+                ModelKind.LLM_GGUF -> localBridge.unloadLlamaModel()
+            }
+            downloadManager.deleteModelFile(model)
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Deleted ${model.name} from device storage.")
+        }
+    }
+
+    /**
+     * Selects a downloaded Local model as the active Voice or LLM engine.
+     * Native weights load on demand during processing and unload afterward to keep RAM free.
+     */
+    fun selectLocalModel(model: LocalModelEntity) {
+        if (model.status != ModelStatus.READY && model.status != ModelStatus.LOADED) return
+        viewModelScope.launch {
+            when (model.kind) {
+                ModelKind.PARAKEET_ONNX, ModelKind.WHISPER_GGML -> {
+                    settingsRepository.setSelectedLocalVoiceModelId(model.id)
+                    _feedback.value = ModelsUiFeedback(
+                        bannerMessage = "${model.name} set as active Voice model."
+                    )
+                }
+                ModelKind.LLM_GGUF -> {
+                    settingsRepository.setSelectedLocalLlmModelId(model.id)
+                    _feedback.value = ModelsUiFeedback(
+                        bannerMessage = "${model.name} set as active LLM."
+                    )
+                }
+            }
+        }
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setOnboardingCompleted(completed)
+        }
+    }
+
+    fun importLocalModel(uri: Uri) {
+        viewModelScope.launch {
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Validating & importing local model…")
+            downloadManager.importLocalModelUri(uri)
+                .onSuccess { imported ->
+                    _feedback.value = ModelsUiFeedback(
+                        bannerMessage = "Imported ${imported.name} (${imported.quantization}) and verified header."
+                    )
+                }
+                .onFailure { err ->
+                    _feedback.value = ModelsUiFeedback(
+                        bannerMessage = err.localizedMessage ?: "Failed to import model.",
+                        isError = true
+                    )
+                }
+        }
+    }
+
+    fun setSttMode(mode: InferenceEngineMode) {
+        viewModelScope.launch {
+            settingsRepository.setSttMode(mode)
+            val label = if (mode == InferenceEngineMode.LOCAL_ON_DEVICE) "Local On-Device" else "Cloud BYO"
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Voice transcription set to $label.")
+        }
+    }
+
+    fun setLlmMode(mode: InferenceEngineMode) {
+        viewModelScope.launch {
+            settingsRepository.setLlmMode(mode)
+            val label = if (mode == InferenceEngineMode.LOCAL_ON_DEVICE) "Local On-Device" else "Cloud BYO"
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Meeting Summary (LLM) set to $label.")
+        }
+    }
+
+    fun setArchiveFormat(format: String) {
+        viewModelScope.launch { settingsRepository.setArchiveFormat(format) }
+    }
+
+    fun setDefaultSummaryTemplateId(templateId: String) {
+        viewModelScope.launch { settingsRepository.setDefaultSummaryTemplateId(templateId) }
+    }
+
+    fun saveCustomTemplate(
+        existingId: String?,
+        title: String,
+        description: String,
+        markdownSections: String
+    ) {
+        val cleanTitle = title.trim()
+        val cleanSections = markdownSections.trim()
+        if (cleanTitle.isEmpty() || cleanSections.isEmpty()) return
+        val targetId = existingId?.takeIf { it.isNotBlank() }
+            ?: "tpl_custom_${UUID.randomUUID().toString().take(8)}"
+        viewModelScope.launch {
+            repository.saveCustomTemplate(
+                SummaryTemplateEntity(
+                    id = targetId,
+                    title = cleanTitle,
+                    description = description.trim().ifEmpty { "Custom meeting summary template." },
+                    markdownSections = cleanSections,
+                    isBuiltIn = false,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            settingsRepository.setDefaultSummaryTemplateId(targetId)
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Saved summary template \"$cleanTitle\".")
+        }
+    }
+
+    fun duplicateTemplate(source: SummaryTemplateEntity) {
+        val copy = SummaryTemplateEntity(
+            id = "tpl_custom_${UUID.randomUUID().toString().take(8)}",
+            title = "${source.title} (Custom)",
+            description = source.description,
+            markdownSections = source.markdownSections,
+            isBuiltIn = false,
+            updatedAt = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            repository.saveCustomTemplate(copy)
+            settingsRepository.setDefaultSummaryTemplateId(copy.id)
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Duplicated \"${source.title}\" as editable template.")
+        }
+    }
+
+    fun deleteCustomTemplate(templateId: String) {
+        viewModelScope.launch {
+            repository.deleteCustomTemplate(templateId)
+            if (settings.value.defaultSummaryTemplateId == templateId) {
+                settingsRepository.setDefaultSummaryTemplateId(SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID)
+            }
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Deleted custom template.")
+        }
+    }
+
+    fun saveByoConfig(
+        baseUrl: String,
+        modelId: String,
+        sttBaseUrl: String,
+        sttModelId: String,
+        newApiKey: String?,
+        applyToVoice: Boolean = false,
+        applyToLlm: Boolean = false,
+        onSaved: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val cleanBase = baseUrl.trim()
+            val cleanModel = modelId.trim()
+            val cleanSttBase = sttBaseUrl.trim()
+            val cleanSttModel = sttModelId.trim()
+
+            val isLocalLlm = cleanBase.startsWith("http://127.0.0.1") ||
+                cleanBase.startsWith("http://localhost") ||
+                cleanBase.startsWith("http://10.0.2.2")
+            val isLocalStt = cleanSttBase.startsWith("http://127.0.0.1") ||
+                cleanSttBase.startsWith("http://localhost") ||
+                cleanSttBase.startsWith("http://10.0.2.2")
+
+            val hasKeyAvailable = !newApiKey.isNullOrBlank() || settings.value.hasByoApiKey
+
+            val validationError = runCatching {
+                if (applyToLlm || cleanBase.isNotEmpty()) {
+                    byoApiClient.validateEndpointUrl(cleanBase)
+                    require(cleanModel.isNotEmpty()) { "Enter a Cloud LLM Model ID." }
+                    if (!isLocalLlm && !hasKeyAvailable) {
+                        throw IllegalArgumentException("Enter an API key for your remote LLM endpoint.")
+                    }
+                }
+                if (applyToVoice || cleanSttBase.isNotEmpty()) {
+                    byoApiClient.validateEndpointUrl(cleanSttBase)
+                    if (applyToVoice) {
+                        require(cleanSttModel.isNotEmpty()) { "Enter a Cloud Voice Model ID (e.g. whisper-1)." }
+                        if (!isLocalStt && !hasKeyAvailable) {
+                            throw IllegalArgumentException("Enter an API key for your Cloud Voice endpoint.")
+                        }
+                    }
+                }
+            }.exceptionOrNull()
+
+            if (validationError != null) {
+                _feedback.value = ModelsUiFeedback(
+                    bannerMessage = validationError.localizedMessage ?: "Invalid BYO configuration.",
+                    isError = true
+                )
+                return@launch
+            }
+
+            settingsRepository.saveByoConfig(
+                baseUrl = cleanBase,
+                modelId = cleanModel,
+                sttBaseUrl = cleanSttBase,
+                sttModelId = cleanSttModel,
+                rawApiKey = newApiKey,
+                applyToVoice = applyToVoice,
+                applyToLlm = applyToLlm
+            )
+            _feedback.value = ModelsUiFeedback(
+                bannerMessage = "Cloud BYO setup saved securely with Android Keystore."
+            )
+            onSaved?.invoke()
+        }
+    }
+
+    fun clearByoApiKey() {
+        viewModelScope.launch {
+            settingsRepository.clearByoApiKey()
+            _feedback.value = ModelsUiFeedback(bannerMessage = "Cleared stored Cloud BYO API key.")
+        }
+    }
+
+    fun testByoConnection(baseUrl: String, typedApiKey: String) {
+        viewModelScope.launch {
+            _feedback.value = ModelsUiFeedback(testingConnection = true)
+            val keyToUse = typedApiKey.trim().ifEmpty { settingsRepository.getDecryptedByoApiKey() }
+            byoApiClient.testConnection(baseUrl, keyToUse)
+                .onSuccess { msg ->
+                    _feedback.value = ModelsUiFeedback(bannerMessage = msg, isError = false)
+                }
+                .onFailure { err ->
+                    _feedback.value = ModelsUiFeedback(
+                        bannerMessage = err.localizedMessage ?: "Connection test failed.",
+                        isError = true
+                    )
+                }
+        }
+    }
+
+    companion object {
+        fun factory(container: AppContainer): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return ModelsViewModel(
+                        container.repository,
+                        container.settingsRepository,
+                        container.modelDownloadManager,
+                        container.localBridge,
+                        container.byoApiClient
+                    ) as T
+                }
+            }
+    }
+}
