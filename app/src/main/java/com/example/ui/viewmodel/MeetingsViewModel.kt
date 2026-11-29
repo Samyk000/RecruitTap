@@ -18,6 +18,7 @@ import com.example.data.TranscriptSegmentEntity
 import com.example.data.VadSegmentEntity
 import com.example.engine.MeetingProcessor
 import com.example.engine.MeetingSummaryEngine
+import com.example.engine.SummaryProgressUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -46,6 +47,9 @@ data class MeetingDetailState(
     val liveStatusMessage: String? = null,
     val isSummarizing: Boolean = false,
     val summaryStatusMessage: String? = null,
+    val summaryProgress: Float = 0f,
+    val summaryEtaSeconds: Int? = null,
+    val streamingSummaryMarkdown: String = "",
     val summaryError: String? = null
 )
 
@@ -71,7 +75,7 @@ class MeetingsViewModel(
     private var processingJob: Job? = null
 
     private val _summarizingMeetingId = MutableStateFlow<Long?>(null)
-    private val _summaryStatusMessage = MutableStateFlow<String?>(null)
+    private val _summaryProgressUpdate = MutableStateFlow<SummaryProgressUpdate?>(null)
     private val _summaryError = MutableStateFlow<String?>(null)
     private var summarizingJob: Job? = null
 
@@ -116,10 +120,10 @@ class MeetingsViewModel(
 
     private val summaryProgressFlow = combine(
         _summarizingMeetingId,
-        _summaryStatusMessage,
+        _summaryProgressUpdate,
         _summaryError
-    ) { sId, msg, err ->
-        Triple(sId, msg, err)
+    ) { sId, update, err ->
+        Triple(sId, update, err)
     }
 
     val detailState: StateFlow<MeetingDetailState> = _selectedMeetingId.flatMapLatest { id ->
@@ -144,11 +148,15 @@ class MeetingsViewModel(
             combine(coreFlow, processingStateFlow, summaryProgressFlow) { base, procPair, sumTriple ->
                 val isProc = procPair.first == id
                 val isSum = sumTriple.first == id
+                val update = if (isSum) sumTriple.second else null
                 base.copy(
                     isProcessing = isProc,
                     liveStatusMessage = if (isProc) procPair.second else base.meeting?.processingMessage,
                     isSummarizing = isSum,
-                    summaryStatusMessage = if (isSum) sumTriple.second else null,
+                    summaryStatusMessage = update?.phaseLabel,
+                    summaryProgress = update?.progress ?: 0f,
+                    summaryEtaSeconds = update?.estimatedRemainingSec,
+                    streamingSummaryMarkdown = update?.partialMarkdown.orEmpty(),
                     summaryError = sumTriple.third
                 )
             }
@@ -206,11 +214,15 @@ class MeetingsViewModel(
         if (_summarizingMeetingId.value != null) return
         _summaryError.value = null
         _summarizingMeetingId.value = meetingId
-        _summaryStatusMessage.value = "Preparing transcript…"
+        _summaryProgressUpdate.value = SummaryProgressUpdate(
+            progress = 0.04f,
+            phaseLabel = "Preparing transcript…",
+            estimatedRemainingSec = null
+        )
         summarizingJob = viewModelScope.launch {
             try {
-                meetingSummaryEngine.generateSummary(meetingId, templateId) { status ->
-                    _summaryStatusMessage.value = status
+                meetingSummaryEngine.generateSummary(meetingId, templateId) { update ->
+                    _summaryProgressUpdate.value = update
                 }.onFailure { err ->
                     _summaryError.value = err.localizedMessage ?: "Failed to generate summary."
                 }
@@ -218,14 +230,17 @@ class MeetingsViewModel(
                 throw ce
             } finally {
                 _summarizingMeetingId.value = null
-                _summaryStatusMessage.value = null
+                _summaryProgressUpdate.value = null
             }
         }
     }
 
     fun cancelSummarization() {
+        meetingSummaryEngine.cancelActiveGeneration()
         summarizingJob?.cancel()
         summarizingJob = null
+        _summarizingMeetingId.value = null
+        _summaryProgressUpdate.value = null
     }
 
     fun clearSummaryError() {

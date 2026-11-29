@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -48,6 +51,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +61,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -896,20 +902,69 @@ private fun SummaryTabContent(
                     }
 
                     detail.isSummarizing -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = detail.summaryProgress.coerceIn(0.03f, 1.0f),
+                            animationSpec = tween(durationMillis = 320),
+                            label = "summaryLinearProgress"
+                        )
+                        val percent = (animatedProgress * 100).toInt().coerceIn(1, 99)
+                        val etaText = detail.summaryEtaSeconds?.let { sec ->
+                            when {
+                                sec <= 1 -> "~1s left"
+                                sec < 60 -> "~${sec}s left"
+                                else -> "~${sec / 60}m ${sec % 60}s left"
+                            }
+                        } ?: "estimating…"
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("summary_progress_panel"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = detail.summaryStatusMessage ?: "Generating structured summary…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(onClick = onCancelSummary, modifier = Modifier.height(40.dp)) {
-                                Text("Cancel")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = detail.summaryStatusMessage ?: "Generating summary…",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "$percent% · $etaText",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
+                                    color = RecruitTapeTokens.colors.studioAccent
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress },
+                                    color = RecruitTapeTokens.colors.studioAccent,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    strokeCap = StrokeCap.Round,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .testTag("summary_progress_bar")
+                                )
+                                TextButton(
+                                    onClick = onCancelSummary,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("cancel_summary_button")
+                                ) {
+                                    Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
@@ -935,9 +990,28 @@ private fun SummaryTabContent(
             }
         }
 
+        // Live Streaming Formatted Markdown Preview while generating
+        if (detail.isSummarizing && detail.streamingSummaryMarkdown.isNotBlank()) {
+            item(key = "streaming_summary_preview") {
+                EditorialCard(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    borderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.35f)
+                ) {
+                    EditorialBadge(
+                        label = "WRITING LIVE…",
+                        contentColor = RecruitTapeTokens.colors.studioAccent,
+                        containerColor = RecruitTapeTokens.colors.studioAccentContainer,
+                        mono = true
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    MarkdownSummaryView(markdown = detail.streamingSummaryMarkdown)
+                }
+            }
+        }
+
         // Rendered Meetily-Style Structured Notes Sheet
         val summary = detail.summary
-        if (summary != null) {
+        if (summary != null && !(detail.isSummarizing && detail.streamingSummaryMarkdown.isNotBlank())) {
             item {
                 EditorialCard(containerColor = MaterialTheme.colorScheme.surface) {
                     FlowRow(

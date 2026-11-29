@@ -111,12 +111,9 @@ Summarize the main purpose of this call and the role or topic discussed in 2–3
 ## Must-Haves vs. Nice-to-Haves Mentioned
 - List skills, experience, or traits explicitly called essential vs. optional/bonus.
 - Note anything explicitly ruled out or deprioritized.
-
-## Decisions & Open Follow-Ups
-- List concrete agreements reached and any open questions that still need follow-up.
             """.trimIndent(),
             isBuiltIn = true,
-            updatedAt = 3L
+            updatedAt = 4L
         ),
         SummaryTemplateEntity(
             id = "tpl_standard_notes",

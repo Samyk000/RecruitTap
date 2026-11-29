@@ -1,7 +1,10 @@
 package com.example.engine
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -21,7 +24,7 @@ private const val TAG = "ByoApiClient"
 class ByoApiClient {
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
@@ -66,14 +69,38 @@ class ByoApiClient {
         apiKey: String,
         systemPrompt: String,
         userPrompt: String
+    ): Result<String> = generateChatCompletionStream(
+        baseUrl = baseUrl,
+        modelId = modelId,
+        apiKey = apiKey,
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        maxTokens = 960,
+        onToken = {}
+    )
+
+    /**
+     * Streams OpenAI-compatible Server-Sent Events (OpenRouter / OpenAI / Groq / Ollama),
+     * falling back transparently if the server responds with standard non-streaming JSON.
+     */
+    suspend fun generateChatCompletionStream(
+        baseUrl: String,
+        modelId: String,
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 960,
+        onToken: (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val validBase = validateEndpointUrl(baseUrl)
             require(modelId.isNotBlank()) { "Specify a model ID for your BYO endpoint." }
 
             val bodyJson = JSONObject().apply {
                 put("model", modelId.trim())
                 put("temperature", 0.2)
+                put("max_tokens", maxTokens)
+                put("stream", true)
                 put(
                     "messages",
                     JSONArray().apply {
@@ -83,20 +110,24 @@ class ByoApiClient {
                 )
             }
 
-            withTimeout(60_000L) {
-                val reqBuilder = Request.Builder()
-                    .url("$validBase/chat/completions")
-                    .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .addHeader("Content-Type", "application/json")
-                    .addHeader("X-Title", "RecruitTape")
+            val reqBuilder = Request.Builder()
+                .url("$validBase/chat/completions")
+                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Accept", "text/event-stream")
+                .addHeader("X-Title", "RecruitTape")
 
-                if (apiKey.isNotBlank()) {
-                    reqBuilder.addHeader("Authorization", "Bearer $apiKey")
-                }
+            if (apiKey.isNotBlank()) {
+                reqBuilder.addHeader("Authorization", "Bearer $apiKey")
+            }
 
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
+            val call = client.newCall(reqBuilder.build())
+            val output = StringBuilder()
+
+            try {
+                call.execute().use { resp ->
                     if (!resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
                         Log.e(TAG, "BYO chat completion failed with HTTP ${resp.code}")
                         val msg = runCatching {
                             JSONObject(raw).optJSONObject("error")?.optString("message")
@@ -106,19 +137,69 @@ class ByoApiClient {
                         )
                     }
 
-                    val json = JSONObject(raw)
-                    val content = json.optJSONArray("choices")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("message")
-                        ?.optString("content")
-                        .orEmpty()
-                        .trim()
-                    if (content.isBlank()) {
-                        throw IllegalStateException("BYO endpoint returned an empty completion.")
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    val body = resp.body ?: throw IllegalStateException("BYO endpoint returned an empty body.")
+
+                    if (contentType.contains("application/json") && !contentType.contains("event-stream")) {
+                        val raw = body.string()
+                        val content = JSONObject(raw)
+                            .optJSONArray("choices")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("message")
+                            ?.optString("content")
+                            .orEmpty()
+                            .trim()
+                        if (content.isNotBlank()) {
+                            output.append(content)
+                            onToken(content)
+                        }
+                    } else {
+                        val source = body.source()
+                        while (!source.exhausted()) {
+                            currentCoroutineContext().ensureActive()
+                            val line = source.readUtf8Line() ?: break
+                            val trimmed = line.trim()
+                            if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
+
+                            val payload = if (trimmed.startsWith("data:")) {
+                                trimmed.removePrefix("data:").trim()
+                            } else if (trimmed.startsWith("{")) {
+                                // Fallback for providers returning raw JSON without SSE prefix
+                                trimmed
+                            } else {
+                                continue
+                            }
+
+                            if (payload == "[DONE]") break
+
+                            val parsed = runCatching { JSONObject(payload) }.getOrNull() ?: continue
+                            val choice = parsed.optJSONArray("choices")?.optJSONObject(0) ?: continue
+                            val delta = choice.optJSONObject("delta")?.optString("content")
+                                ?.takeIf { it.isNotEmpty() }
+                                ?: choice.optJSONObject("message")?.optString("content")
+                                    ?.takeIf { it.isNotEmpty() }
+
+                            if (!delta.isNullOrEmpty()) {
+                                output.append(delta)
+                                onToken(delta)
+                            }
+                        }
                     }
-                    content
                 }
+            } catch (ce: CancellationException) {
+                call.cancel()
+                throw ce
             }
+
+            val finalContent = output.toString().trim()
+            if (finalContent.isBlank()) {
+                throw IllegalStateException("BYO endpoint returned an empty completion.")
+            }
+            Result.success(finalContent)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

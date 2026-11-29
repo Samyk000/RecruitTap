@@ -263,6 +263,17 @@ interface SummaryTemplateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(template: SummaryTemplateEntity)
 
+    @Query(
+        "UPDATE summary_templates SET title = :title, description = :description, markdownSections = :markdownSections, updatedAt = :updatedAt WHERE id = :id AND isBuiltIn = 1 AND updatedAt < :updatedAt"
+    )
+    suspend fun refreshBuiltInIfOutdated(
+        id: String,
+        title: String,
+        description: String,
+        markdownSections: String,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM summary_templates WHERE id = :id AND isBuiltIn = 0")
     suspend fun deleteCustomTemplate(id: String)
 }

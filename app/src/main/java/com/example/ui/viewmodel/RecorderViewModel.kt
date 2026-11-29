@@ -1,14 +1,18 @@
 package com.example.ui.viewmodel
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.audio.RecordingForegroundService
+import com.example.audio.RecordingPhase
 import com.example.audio.RecordingStateHolder
 import com.example.audio.RecordingTelemetry
 import com.example.data.AppSettings
+import com.example.data.AudioCaptureMode
 import com.example.data.RecruitTapeRepository
 import com.example.data.SettingsRepository
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +33,18 @@ class RecorderViewModel(
         initialValue = AppSettings()
     )
 
+    fun setCaptureMode(mode: AudioCaptureMode) {
+        viewModelScope.launch { settingsRepository.setCaptureMode(mode) }
+    }
+
+    fun setLiveTranscriptEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLiveTranscriptEnabled(enabled) }
+        val phase = telemetry.value.phase
+        if (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED) {
+            RecordingForegroundService.setLiveTranscriptEnabled(context, enabled)
+        }
+    }
+
     fun dismissConsentChecklist() {
         viewModelScope.launch { settingsRepository.setShowConsentChecklist(false) }
     }
@@ -37,14 +53,22 @@ class RecorderViewModel(
         viewModelScope.launch { settingsRepository.setShowConsentChecklist(true) }
     }
 
-    fun startRecording(context: Context) {
+    fun startRecording(
+        context: Context,
+        projectionResultCode: Int = Activity.RESULT_CANCELED,
+        projectionData: Intent? = null
+    ) {
         val currentSettings = settings.value
         RecordingForegroundService.startRecording(
             context = context,
             title = "",
             linkedJdId = null,
             archiveFormat = currentSettings.archiveFormat,
-            vadThresholdDb = currentSettings.vadThresholdDb
+            vadThresholdDb = currentSettings.vadThresholdDb,
+            captureMode = currentSettings.captureMode,
+            liveTranscriptEnabled = currentSettings.liveTranscriptEnabled,
+            projectionResultCode = projectionResultCode,
+            projectionData = projectionData
         )
     }
 
@@ -58,6 +82,10 @@ class RecorderViewModel(
 
     fun bookmarkMoment(context: Context) {
         RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_BOOKMARK)
+    }
+
+    fun cancelRecording(context: Context) {
+        RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_CANCEL)
     }
 
     fun stopRecording(context: Context) {
@@ -75,6 +103,10 @@ class RecorderViewModel(
 
     fun clearSavedPrompt() {
         RecordingStateHolder.clearLastSaved()
+    }
+
+    fun clearCaptureNotice() {
+        RecordingStateHolder.clearCaptureNotice()
     }
 
     fun clearError() {

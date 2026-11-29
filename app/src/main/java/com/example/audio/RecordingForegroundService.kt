@@ -1,6 +1,7 @@
 package com.example.audio
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,11 +11,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -23,14 +30,18 @@ import com.example.MainActivity
 import com.example.R
 import com.example.RecruitTapeApp
 import com.example.data.AudioArchiveFormat
+import com.example.data.AudioCaptureMode
+import com.example.data.InferenceEngineMode
 import com.example.data.MeetingEntity
 import com.example.data.MeetingProcessingState
+import com.example.data.ModelKind
 import com.example.data.VadSegmentEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -38,6 +49,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.math.tanh
 
 private const val TAG = "RecordingFgService"
 
@@ -47,9 +62,12 @@ class RecordingForegroundService : Service() {
     private var captureJob: Job? = null
     private val isPaused = AtomicBoolean(false)
     private val isStopping = AtomicBoolean(false)
+    private val isCanceled = AtomicBoolean(false)
+    private val liveTranscriptEnabled = AtomicBoolean(true)
     private var wakeLock: PowerManager.WakeLock? = null
     private var activeVad: EnergyZcrVad? = null
     private var currentElapsedMs: Long = 0L
+    private val liveEntryIdGen = AtomicLong(1L)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,7 +84,29 @@ class RecordingForegroundService : Service() {
                 val linkedJdId = intent.getLongExtra(EXTRA_LINKED_JD_ID, -1L).takeIf { it > 0 }
                 val archiveFormat = intent.getStringExtra(EXTRA_ARCHIVE_FORMAT) ?: AudioArchiveFormat.M4A_AAC
                 val vadThresholdDb = intent.getFloatExtra(EXTRA_VAD_THRESHOLD_DB, -35f)
-                startRecordingSession(title, linkedJdId, archiveFormat, vadThresholdDb)
+                val captureModeName = intent.getStringExtra(EXTRA_CAPTURE_MODE)
+                val captureMode = captureModeName?.let {
+                    runCatching { AudioCaptureMode.valueOf(it) }.getOrNull()
+                } ?: AudioCaptureMode.SPEAKERPHONE_ROOM
+                val liveEnabled = intent.getBooleanExtra(EXTRA_LIVE_TRANSCRIPT_ENABLED, true)
+                val projectionResultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val projectionData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+                } else {
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+                }
+
+                startRecordingSession(
+                    requestedTitle = title,
+                    linkedJdId = linkedJdId,
+                    archiveFormat = archiveFormat,
+                    vadThresholdDb = vadThresholdDb,
+                    captureMode = captureMode,
+                    liveEnabled = liveEnabled,
+                    projectionResultCode = projectionResultCode,
+                    projectionData = projectionData
+                )
             }
             ACTION_PAUSE -> {
                 isPaused.set(true)
@@ -82,7 +122,21 @@ class RecordingForegroundService : Service() {
                 activeVad?.markBookmark(currentElapsedMs)
                 RecordingStateHolder.update { it.copy(bookmarkCount = it.bookmarkCount + 1) }
             }
+            ACTION_SET_LIVE_TRANSCRIPT -> {
+                val enabled = intent.getBooleanExtra(EXTRA_LIVE_TRANSCRIPT_ENABLED, true)
+                liveTranscriptEnabled.set(enabled)
+                RecordingStateHolder.update {
+                    it.copy(
+                        liveTranscriptStatus = if (enabled) "Listening…" else "Live captions paused"
+                    )
+                }
+            }
+            ACTION_CANCEL -> {
+                isCanceled.set(true)
+                isStopping.set(true)
+            }
             ACTION_STOP -> {
+                isCanceled.set(false)
                 isStopping.set(true)
             }
         }
@@ -93,7 +147,11 @@ class RecordingForegroundService : Service() {
         requestedTitle: String,
         linkedJdId: Long?,
         archiveFormat: String,
-        vadThresholdDb: Float
+        vadThresholdDb: Float,
+        captureMode: AudioCaptureMode,
+        liveEnabled: Boolean,
+        projectionResultCode: Int,
+        projectionData: Intent?
     ) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
@@ -108,20 +166,38 @@ class RecordingForegroundService : Service() {
             return
         }
 
+        val hasProjectionConsent = captureMode == AudioCaptureMode.APP_AUDIO_AND_MIC &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            projectionResultCode == Activity.RESULT_OK &&
+            projectionData != null
+
         val notification = buildNotification(paused = false, elapsedMs = 0L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val fgsTypes = if (hasProjectionConsent) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                startForeground(NOTIFICATION_ID, notification, fgsTypes)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start foreground service with mediaProjection, falling back to microphone", e)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         }
 
         acquireWakeLock()
         isPaused.set(false)
         isStopping.set(false)
+        isCanceled.set(false)
+        liveTranscriptEnabled.set(liveEnabled)
         currentElapsedMs = 0L
 
         val timestampLabel = SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()).format(Date())
@@ -132,23 +208,34 @@ class RecordingForegroundService : Service() {
                 meetingTitle = meetingTitle,
                 linkedJdId = linkedJdId,
                 archiveFormat = archiveFormat,
-                vadThresholdDb = vadThresholdDb
+                vadThresholdDb = vadThresholdDb,
+                captureMode = captureMode,
+                projectionResultCode = if (hasProjectionConsent) projectionResultCode else Activity.RESULT_CANCELED,
+                projectionData = if (hasProjectionConsent) projectionData else null
             )
         }
     }
+
+    private data class LiveChunk(
+        val timestampMs: Long,
+        val pcm16kSamples: ShortArray
+    )
 
     private suspend fun runCaptureLoop(
         meetingTitle: String,
         linkedJdId: Long?,
         archiveFormat: String,
-        vadThresholdDb: Float
+        vadThresholdDb: Float,
+        captureMode: AudioCaptureMode,
+        projectionResultCode: Int,
+        projectionData: Intent?
     ) {
         val setup = createOptimalAudioRecord()
         if (setup == null) {
             RecordingStateHolder.update {
                 it.copy(
                     phase = RecordingPhase.IDLE,
-                    errorMessage = "Unable to initialize AudioRecord hardware on this device."
+                    errorMessage = "Unable to initialize microphone hardware on this device."
                 )
             }
             releaseWakeLock()
@@ -158,6 +245,54 @@ class RecordingForegroundService : Service() {
         }
 
         val (audioRecord, sampleRateHz, sourceLabel, minBufferBytes) = setup
+
+        // Optional Android 10+ Internal App Audio capture (Zoom / Teams / VoIP)
+        var mediaProjection: MediaProjection? = null
+        var internalAudioRecord: AudioRecord? = null
+        var internalReaderJob: Job? = null
+        val internalAudioRing = SynchronizedPcmRing(capacitySamples = sampleRateHz * 2)
+        val internalActive = AtomicBoolean(false)
+        var initialCaptureNotice: String? = null
+
+        if (captureMode == AudioCaptureMode.APP_AUDIO_AND_MIC &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            projectionResultCode == Activity.RESULT_OK &&
+            projectionData != null
+        ) {
+            try {
+                val mpm = getSystemService(MediaProjectionManager::class.java)
+                val proj = mpm.getMediaProjection(projectionResultCode, projectionData)
+                if (proj != null) {
+                    mediaProjection = proj
+                    proj.registerCallback(
+                        object : MediaProjection.Callback() {
+                            override fun onStop() {
+                                if (internalActive.getAndSet(false)) {
+                                    RecordingStateHolder.update {
+                                        it.copy(
+                                            internalAudioActive = false,
+                                            captureNotice = "App audio share stopped—continuing with microphone capture."
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        Handler(Looper.getMainLooper())
+                    )
+                    val playbackRecord = createInternalPlaybackRecord(proj, sampleRateHz)
+                    if (playbackRecord != null) {
+                        internalAudioRecord = playbackRecord
+                        internalActive.set(true)
+                    } else {
+                        initialCaptureNotice = "App audio capture unavailable on this device—recording via microphone."
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioPlaybackCapture init failed, falling back to mic capture", e)
+                initialCaptureNotice = "App audio unavailable—recording via microphone (use Speaker for phone calls)."
+            }
+        }
+
         val recordingsDir = File(filesDir, "recordings").apply { mkdirs() }
         val stamp = System.currentTimeMillis()
         val pcm16kFile = File(recordingsDir, "meeting_${stamp}_16k.wav")
@@ -192,6 +327,12 @@ class RecordingForegroundService : Service() {
             archiveFile
         }
 
+        // Launch Live Transcript worker consuming rolling speech-gated 16kHz chunks
+        val liveChunkChannel = Channel<LiveChunk>(capacity = 3)
+        val liveWorkerJob = serviceScope.launch(Dispatchers.IO) {
+            runLiveTranscriptWorker(liveChunkChannel)
+        }
+
         val waveform = ArrayDeque<Float>(56).apply { repeat(56) { addLast(0.06f) } }
         RecordingStateHolder.update {
             RecordingTelemetry(
@@ -199,33 +340,108 @@ class RecordingForegroundService : Service() {
                 title = meetingTitle,
                 sampleRateHz = sampleRateHz,
                 aecBypassed = true,
-                audioSourceLabel = sourceLabel,
+                audioSourceLabel = if (internalActive.get()) "App Audio + Mic" else sourceLabel,
                 audioFormat = effectiveFormat,
+                captureMode = captureMode,
+                internalAudioActive = internalActive.get(),
+                captureNotice = initialCaptureNotice,
+                liveTranscriptLines = emptyList(),
+                liveTranscriptStatus = if (liveTranscriptEnabled.get()) "Listening…" else "Live captions paused",
                 linkedJdId = linkedJdId,
                 waveformBars = waveform.toList()
             )
         }
 
         val readChunkSamples = (sampleRateHz / 20).coerceAtLeast(minBufferBytes / 2) // ~50ms frame
-        val buffer = ShortArray(readChunkSamples)
+        val micBuffer = ShortArray(readChunkSamples)
+        val internalFrame = ShortArray(readChunkSamples)
+        val mixedBuffer = ShortArray(readChunkSamples)
+
+        // Far-end soft-knee AGC envelope follower for speakerphone clarity
+        var agcGain = 1.0f
+
+        // Rolling live transcript speech accumulator (16kHz mono)
+        val liveSpeechBuf = ShortChunkAccumulator(maxSamples = 16000 * 7)
+        val preRollBuf = ShortRingPreRoll(capacity = 16000 / 3) // ~330ms pre-roll
+        var chunkStartMs = 0L
+        var speechInChunkMs = 0L
+        var trailingSilenceMs = 0L
+        var internalAudioEnergyFrames = 0
+        var noticedZeroInternalWarn = false
+
         var recordedSamples = 0L
         var speechAccumMs = 0L
         var lastNotifUpdateMs = 0L
 
         try {
             audioRecord.startRecording()
+
+            if (internalAudioRecord != null && internalActive.get()) {
+                val appRecord = internalAudioRecord
+                appRecord.startRecording()
+                internalReaderJob = serviceScope.launch(Dispatchers.IO) {
+                    val readBuf = ShortArray(readChunkSamples)
+                    while (isActive && !isStopping.get() && internalActive.get()) {
+                        val n = runCatching { appRecord.read(readBuf, 0, readBuf.size) }.getOrDefault(-1)
+                        if (n > 0) {
+                            internalAudioRing.write(readBuf, n)
+                        } else if (n < 0) {
+                            break
+                        }
+                    }
+                }
+            }
+
             while (serviceScope.isActive && !isStopping.get()) {
-                val readCount = audioRecord.read(buffer, 0, buffer.size)
+                val readCount = audioRecord.read(micBuffer, 0, micBuffer.size)
                 if (readCount <= 0) continue
 
-                if (isPaused.get()) continue
+                if (isPaused.get()) {
+                    internalAudioRing.drain(readCount)
+                    continue
+                }
+
+                // Mix App Audio + Mic OR apply gentle far-end voice leveler for Speakerphone calls
+                val activeOutputBuffer: ShortArray = if (internalActive.get()) {
+                    val internalRead = internalAudioRing.read(internalFrame, readCount)
+                    var internalPeak = 0
+                    for (i in 0 until readCount) {
+                        val appSample = if (i < internalRead) internalFrame[i].toInt() else 0
+                        if (abs(appSample) > internalPeak) internalPeak = abs(appSample)
+                        val micSample = micBuffer[i].toInt()
+                        // Soft-knee limiter mix so both local mic & remote call voices stay crisp without clipping
+                        val summed = (micSample * 0.85f + appSample * 1.05f) / 32768f
+                        val shaped = if (abs(summed) > 0.88f) tanh(summed.toDouble()).toFloat() else summed
+                        mixedBuffer[i] = (shaped * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    }
+                    if (internalPeak > 180) {
+                        internalAudioEnergyFrames++
+                    }
+                    // If after ~12 seconds in App Audio mode internal stream is pure zeros, inform user gently
+                    if (!noticedZeroInternalWarn &&
+                        currentElapsedMs > 12_000L &&
+                        internalAudioEnergyFrames == 0
+                    ) {
+                        noticedZeroInternalWarn = true
+                        RecordingStateHolder.update {
+                            it.copy(
+                                captureNotice = "No internal app audio detected yet—if this app blocks internal capture or is a cellular call, turn on Speakerphone."
+                            )
+                        }
+                    }
+                    mixedBuffer
+                } else {
+                    // Speakerphone / Room mode: gentle far-end voice leveler (lifts quiet far-end voices up to +8 dB)
+                    agcGain = applyGentleVoiceLeveler(micBuffer, mixedBuffer, readCount, agcGain)
+                    mixedBuffer
+                }
 
                 // Write intact original audio (never strip silence)
-                m4aEncoder?.writeSamples(buffer, readCount)
-                wavArchivalWriter?.writeSamples(buffer, readCount)
+                m4aEncoder?.writeSamples(activeOutputBuffer, readCount)
+                wavArchivalWriter?.writeSamples(activeOutputBuffer, readCount)
 
-                // Resample and write 16 kHz mono WAV track for Whisper.cpp
-                val resampled = PcmResampler.downsampleTo16k(buffer, readCount, sampleRateHz)
+                // Resample and write 16 kHz mono WAV track for Whisper / Parakeet
+                val resampled = PcmResampler.downsampleTo16k(activeOutputBuffer, readCount, sampleRateHz)
                 pcm16kWriter.writeSamples(resampled, resampled.size)
 
                 val frameDurationMs = (readCount * 1000L) / sampleRateHz
@@ -233,15 +449,53 @@ class RecordingForegroundService : Service() {
                 val elapsedMs = (recordedSamples * 1000L) / sampleRateHz
                 currentElapsedMs = elapsedMs
 
-                val analysis = vad.processFrame(buffer, readCount, elapsedMs)
+                val analysis = vad.processFrame(activeOutputBuffer, readCount, elapsedMs)
                 if (analysis.isSpeech) {
                     speechAccumMs += frameDurationMs
+                }
+
+                // Feed rolling speech-gated chunks to Live Transcript worker (zero mic contention)
+                if (liveTranscriptEnabled.get()) {
+                    if (analysis.isSpeech) {
+                        if (liveSpeechBuf.size == 0) {
+                            chunkStartMs = (elapsedMs - 300L).coerceAtLeast(0L)
+                            liveSpeechBuf.appendAll(preRollBuf.snapshot())
+                        }
+                        liveSpeechBuf.append(resampled)
+                        speechInChunkMs += frameDurationMs
+                        trailingSilenceMs = 0L
+                    } else {
+                        preRollBuf.push(resampled)
+                        if (liveSpeechBuf.size > 0) {
+                            liveSpeechBuf.append(resampled)
+                            trailingSilenceMs += frameDurationMs
+                        }
+                    }
+
+                    val reachedNaturalPause = speechInChunkMs >= 1_100L && trailingSilenceMs >= 950L
+                    val reachedMaxChunk = speechInChunkMs >= 5_500L
+                    if ((reachedNaturalPause || reachedMaxChunk) && liveSpeechBuf.size >= 16000) {
+                        val pcmCopy = liveSpeechBuf.toShortArrayAndReset()
+                        val ts = chunkStartMs
+                        speechInChunkMs = 0L
+                        trailingSilenceMs = 0L
+                        liveChunkChannel.trySend(LiveChunk(timestampMs = ts, pcm16kSamples = pcmCopy))
+                    } else if (liveSpeechBuf.size > 0 && trailingSilenceMs >= 1_400L && speechInChunkMs < 1_100L) {
+                        // Drop tiny transient clicks/coughs
+                        liveSpeechBuf.reset()
+                        speechInChunkMs = 0L
+                        trailingSilenceMs = 0L
+                    }
+                } else if (liveSpeechBuf.size > 0) {
+                    liveSpeechBuf.reset()
+                    speechInChunkMs = 0L
+                    trailingSilenceMs = 0L
                 }
 
                 // Detect clipping (>96% full scale)
                 var maxAbs = 0
                 for (i in 0 until readCount step 4) {
-                    val a = kotlin.math.abs(buffer[i].toInt())
+                    val a = abs(activeOutputBuffer[i].toInt())
                     if (a > maxAbs) maxAbs = a
                 }
                 val clipping = maxAbs >= 31_400
@@ -273,7 +527,18 @@ class RecordingForegroundService : Service() {
                 it.copy(errorMessage = "Recording interrupted: ${e.localizedMessage ?: "Audio I/O error"}")
             }
         } finally {
-            RecordingStateHolder.update { it.copy(phase = RecordingPhase.SAVING) }
+            val wasCanceled = isCanceled.get()
+            if (!wasCanceled) {
+                RecordingStateHolder.update { it.copy(phase = RecordingPhase.SAVING) }
+            }
+
+            liveChunkChannel.close()
+            liveWorkerJob.cancel()
+            internalActive.set(false)
+            internalReaderJob?.cancel()
+            runCatching { internalAudioRecord?.stop() }
+            runCatching { internalAudioRecord?.release() }
+            runCatching { mediaProjection?.stop() }
             runCatching { audioRecord.stop() }
             runCatching { audioRecord.release() }
             runCatching { m4aEncoder?.close() }
@@ -282,8 +547,8 @@ class RecordingForegroundService : Service() {
             activeVad = null
 
             val totalMs = (recordedSamples * 1000L) / sampleRateHz
-            val vadWindows = vad.finalizeSegments(totalMs)
-            val savedId = if (totalMs >= 500L) {
+            val savedId = if (!wasCanceled && totalMs >= 500L) {
+                val vadWindows = vad.finalizeSegments(totalMs)
                 val repo = (application as RecruitTapeApp).container.repository
                 val meeting = MeetingEntity(
                     title = meetingTitle,
@@ -309,6 +574,7 @@ class RecordingForegroundService : Service() {
                 }
                 repo.saveCompletedRecording(meeting, entities)
             } else {
+                // Canceled or too short: discard temp files cleanly
                 runCatching { finalArchiveFile.delete() }
                 runCatching { pcm16kFile.delete() }
                 null
@@ -321,12 +587,206 @@ class RecordingForegroundService : Service() {
                     lastSavedMeetingTitle = if (savedId != null) meetingTitle else "",
                     lastSavedDurationMs = if (savedId != null) totalMs else 0L,
                     audioFormat = effectiveFormat,
+                    captureMode = captureMode,
                     linkedJdId = linkedJdId
                 )
             }
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+        }
+    }
+
+    /**
+     * Background rolling chunk transcriber for the Record screen's Live Transcript panel.
+     * Uses the user's configured active Voice engine (Parakeet / Whisper / Cloud BYO) with zero mic conflict.
+     */
+    private suspend fun runLiveTranscriptWorker(channel: Channel<LiveChunk>) {
+        val container = (application as RecruitTapeApp).container
+        val settings = container.settingsRepository.getCurrentSettings()
+        val useLocal = settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE
+        var readyVoiceKind: String? = null
+        var cloudKey = ""
+
+        if (useLocal) {
+            val voiceModel = container.repository.resolveLocalVoiceModel(settings.selectedLocalVoiceModelId)
+            val modelPath = voiceModel?.localFilePath
+            if (voiceModel == null || modelPath.isNullOrBlank()) {
+                RecordingStateHolder.update {
+                    it.copy(liveTranscriptStatus = "Download a voice model in Settings for live captions")
+                }
+                return
+            }
+            RecordingStateHolder.update {
+                it.copy(liveTranscriptStatus = "Warming up ${voiceModel.name}…")
+            }
+            val loaded = if (voiceModel.kind == ModelKind.PARAKEET_ONNX) {
+                container.localBridge.loadParakeetModel(modelPath)
+            } else {
+                container.localBridge.loadWhisperModel(modelPath)
+            }
+            if (loaded.isFailure) {
+                RecordingStateHolder.update {
+                    it.copy(liveTranscriptStatus = "Live captions unavailable (full transcript will still run on Stop)")
+                }
+                return
+            }
+            container.repository.markModelLoaded(voiceModel)
+            readyVoiceKind = voiceModel.kind
+        } else {
+            cloudKey = container.settingsRepository.getDecryptedByoApiKey()
+            val isLocalLoopback = settings.byoSttBaseUrl.startsWith("http://127.0.0.1") ||
+                settings.byoSttBaseUrl.startsWith("http://localhost") ||
+                settings.byoSttBaseUrl.startsWith("http://10.0.2.2")
+            if (cloudKey.isBlank() && !isLocalLoopback) {
+                RecordingStateHolder.update {
+                    it.copy(liveTranscriptStatus = "Add Cloud API key in Settings for live captions")
+                }
+                return
+            }
+        }
+
+        RecordingStateHolder.update {
+            it.copy(liveTranscriptStatus = if (liveTranscriptEnabled.get()) "Listening…" else "Live captions paused")
+        }
+
+        val tempDir = File(cacheDir, "live_chunks").apply { mkdirs() }
+        for (chunk in channel) {
+            if (!liveTranscriptEnabled.get() || isStopping.get()) continue
+            RecordingStateHolder.update { it.copy(liveTranscriptStatus = "Transcribing…") }
+            val wavFile = File(tempDir, "live_${System.currentTimeMillis()}.wav")
+            try {
+                WavFileWriter(wavFile, sampleRateHz = 16000, channels = 1).use { writer ->
+                    writer.writeSamples(chunk.pcm16kSamples, chunk.pcm16kSamples.size)
+                }
+                val rawText = if (useLocal) {
+                    when (readyVoiceKind) {
+                        ModelKind.PARAKEET_ONNX ->
+                            container.localBridge.transcribeWavWithParakeet(wavFile.absolutePath).getOrNull()
+                        else ->
+                            container.localBridge.transcribeWavFile(wavFile.absolutePath).getOrNull()
+                    }
+                } else {
+                    container.byoApiClient.transcribeWavSegment(
+                        baseUrl = settings.byoSttBaseUrl,
+                        modelId = settings.byoSttModelId,
+                        apiKey = cloudKey,
+                        wavFile = wavFile
+                    ).getOrNull()
+                }
+                val cleaned = sanitizeLiveCaptionText(rawText.orEmpty())
+                if (cleaned.isNotBlank()) {
+                    RecordingStateHolder.appendLiveTranscript(
+                        LiveTranscriptEntry(
+                            id = liveEntryIdGen.getAndIncrement(),
+                            timestampMs = chunk.timestampMs,
+                            text = cleaned
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Live caption chunk skipped", e)
+            } finally {
+                runCatching { wavFile.delete() }
+                if (!isStopping.get()) {
+                    RecordingStateHolder.update {
+                        it.copy(
+                            liveTranscriptStatus = if (liveTranscriptEnabled.get()) "Listening…" else "Live captions paused"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sanitizeLiveCaptionText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val lower = trimmed.lowercase()
+        // Filter Whisper silence artifacts
+        if (lower in setOf("[blank_audio]", "(blank_audio)", "[silence]", "(silence)", "thank you.", "you", ".")) {
+            return ""
+        }
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length < 28) return ""
+        if (trimmed.startsWith("(") && trimmed.endsWith(")") && trimmed.length < 28) return ""
+        return trimmed.replace(Regex("\\s+"), " ")
+    }
+
+    /**
+     * Gentle real-time Automatic Gain Control (AGC) envelope follower that lifts softer far-end
+     * speakerphone voices (up to ~2.4x) while smoothly ducking loud near-end speech to avoid clipping.
+     */
+    private fun applyGentleVoiceLeveler(
+        input: ShortArray,
+        output: ShortArray,
+        count: Int,
+        prevGain: Float
+    ): Float {
+        var sumSq = 0.0
+        for (i in 0 until count) {
+            val s = input[i].toDouble() / 32768.0
+            sumSq += s * s
+        }
+        val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
+        val targetGain = when {
+            rms < 0.008f -> 1.0f // Leave near-silence noise floor untouched
+            else -> (0.14f / rms).coerceIn(0.85f, 2.4f)
+        }
+        val alpha = if (targetGain < prevGain) 0.35f else 0.08f // Fast attack, gentle release
+        val gain = prevGain + (targetGain - prevGain) * alpha
+
+        for (i in 0 until count) {
+            val scaled = (input[i].toFloat() / 32768f) * gain
+            val soft = if (abs(scaled) > 0.88f) tanh(scaled.toDouble()).toFloat() else scaled
+            output[i] = (soft * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        return gain
+    }
+
+    private fun createInternalPlaybackRecord(
+        mediaProjection: MediaProjection,
+        sampleRateHz: Int
+    ): AudioRecord? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return try {
+            val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .addMatchingUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRateHz)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRateHz,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val bufSize = (minBuf * 4).coerceAtLeast(sampleRateHz * 2 / 4)
+
+            val ar = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufSize)
+                .setAudioPlaybackCaptureConfig(config)
+                .build()
+            if (ar.state == AudioRecord.STATE_INITIALIZED) {
+                ar
+            } else {
+                ar.release()
+                null
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "AudioPlaybackCapture SecurityException", e)
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioPlaybackCapture failed", e)
+            null
         }
     }
 
@@ -339,12 +799,12 @@ class RecordingForegroundService : Service() {
 
     /**
      * Intentionally prefers UNPROCESSED / MIC and NEVER attaches AcousticEchoCanceler
-     * so remote hiring manager voices played over laptop speakers are captured intact.
+     * so remote voices over phone speakerphone or laptop speakers are captured intact.
      */
     private fun createOptimalAudioRecord(): AudioRecordSetup? {
         val sources = listOf(
-            MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED (AEC Off)",
-            MediaRecorder.AudioSource.MIC to "RAW MIC (AEC Off)"
+            MediaRecorder.AudioSource.UNPROCESSED to "Speakerphone / Room (AEC Off)",
+            MediaRecorder.AudioSource.MIC to "Microphone (AEC Off)"
         )
         val rates = listOf(48000, 44100, 16000)
 
@@ -384,7 +844,7 @@ class RecordingForegroundService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RecruitTape::CaptureWakeLock").apply {
             setReferenceCounted(false)
-            acquire(3 * 60 * 60 * 1000L) // 3h safety cap
+            acquire(3 * 60 * 60 * 1000L)
         }
     }
 
@@ -451,7 +911,7 @@ class RecordingForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(title)
-            .setContentText("Elapsed ${formatDurationClock(elapsedMs)} · Offline Capture · AEC Off")
+            .setContentText("Elapsed ${formatDurationClock(elapsedMs)} · Recording active")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentPi)
@@ -466,6 +926,94 @@ class RecordingForegroundService : Service() {
         super.onDestroy()
     }
 
+    private class SynchronizedPcmRing(private val capacitySamples: Int) {
+        private val ring = ShortArray(capacitySamples)
+        private var head = 0
+        private var tail = 0
+        private var count = 0
+
+        @Synchronized
+        fun write(src: ShortArray, length: Int) {
+            for (i in 0 until length) {
+                ring[tail] = src[i]
+                tail = (tail + 1) % capacitySamples
+                if (count < capacitySamples) {
+                    count++
+                } else {
+                    head = (head + 1) % capacitySamples
+                }
+            }
+        }
+
+        @Synchronized
+        fun read(dst: ShortArray, requested: Int): Int {
+            val toRead = minOf(requested, count)
+            for (i in 0 until toRead) {
+                dst[i] = ring[head]
+                head = (head + 1) % capacitySamples
+            }
+            count -= toRead
+            return toRead
+        }
+
+        @Synchronized
+        fun drain(requested: Int) {
+            val toDrop = minOf(requested, count)
+            head = (head + toDrop) % capacitySamples
+            count -= toDrop
+        }
+    }
+
+    private class ShortChunkAccumulator(private val maxSamples: Int) {
+        private val buf = ShortArray(maxSamples)
+        var size: Int = 0
+            private set
+
+        fun append(src: ShortArray) {
+            val copyLen = minOf(src.size, maxSamples - size)
+            if (copyLen > 0) {
+                System.arraycopy(src, 0, buf, size, copyLen)
+                size += copyLen
+            }
+        }
+
+        fun appendAll(src: ShortArray) = append(src)
+
+        fun toShortArrayAndReset(): ShortArray {
+            val out = buf.copyOf(size)
+            size = 0
+            return out
+        }
+
+        fun reset() {
+            size = 0
+        }
+    }
+
+    private class ShortRingPreRoll(private val capacity: Int) {
+        private val ring = ShortArray(capacity)
+        private var writePos = 0
+        private var filled = 0
+
+        fun push(src: ShortArray) {
+            for (s in src) {
+                ring[writePos] = s
+                writePos = (writePos + 1) % capacity
+                if (filled < capacity) filled++
+            }
+        }
+
+        fun snapshot(): ShortArray {
+            if (filled == 0) return ShortArray(0)
+            val out = ShortArray(filled)
+            val start = (writePos - filled + capacity) % capacity
+            for (i in 0 until filled) {
+                out[i] = ring[(start + i) % capacity]
+            }
+            return out
+        }
+    }
+
     companion object {
         private const val CHANNEL_ID = "recruittape_recording_channel"
         private const val NOTIFICATION_ID = 4041
@@ -474,19 +1022,29 @@ class RecordingForegroundService : Service() {
         const val ACTION_PAUSE = "com.example.action.PAUSE_RECORDING"
         const val ACTION_RESUME = "com.example.action.RESUME_RECORDING"
         const val ACTION_BOOKMARK = "com.example.action.BOOKMARK_RECORDING"
+        const val ACTION_SET_LIVE_TRANSCRIPT = "com.example.action.SET_LIVE_TRANSCRIPT"
+        const val ACTION_CANCEL = "com.example.action.CANCEL_RECORDING"
         const val ACTION_STOP = "com.example.action.STOP_RECORDING"
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_LINKED_JD_ID = "extra_linked_jd_id"
         const val EXTRA_ARCHIVE_FORMAT = "extra_archive_format"
         const val EXTRA_VAD_THRESHOLD_DB = "extra_vad_threshold_db"
+        const val EXTRA_CAPTURE_MODE = "extra_capture_mode"
+        const val EXTRA_LIVE_TRANSCRIPT_ENABLED = "extra_live_transcript_enabled"
+        const val EXTRA_PROJECTION_RESULT_CODE = "extra_projection_result_code"
+        const val EXTRA_PROJECTION_DATA = "extra_projection_data"
 
         fun startRecording(
             context: Context,
             title: String,
             linkedJdId: Long?,
             archiveFormat: String,
-            vadThresholdDb: Float
+            vadThresholdDb: Float,
+            captureMode: AudioCaptureMode = AudioCaptureMode.SPEAKERPHONE_ROOM,
+            liveTranscriptEnabled: Boolean = true,
+            projectionResultCode: Int = Activity.RESULT_CANCELED,
+            projectionData: Intent? = null
         ) {
             val intent = Intent(context, RecordingForegroundService::class.java).apply {
                 action = ACTION_START
@@ -494,8 +1052,22 @@ class RecordingForegroundService : Service() {
                 if (linkedJdId != null) putExtra(EXTRA_LINKED_JD_ID, linkedJdId)
                 putExtra(EXTRA_ARCHIVE_FORMAT, archiveFormat)
                 putExtra(EXTRA_VAD_THRESHOLD_DB, vadThresholdDb)
+                putExtra(EXTRA_CAPTURE_MODE, captureMode.name)
+                putExtra(EXTRA_LIVE_TRANSCRIPT_ENABLED, liveTranscriptEnabled)
+                if (projectionResultCode == Activity.RESULT_OK && projectionData != null) {
+                    putExtra(EXTRA_PROJECTION_RESULT_CODE, projectionResultCode)
+                    putExtra(EXTRA_PROJECTION_DATA, projectionData)
+                }
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun setLiveTranscriptEnabled(context: Context, enabled: Boolean) {
+            val intent = Intent(context, RecordingForegroundService::class.java).apply {
+                action = ACTION_SET_LIVE_TRANSCRIPT
+                putExtra(EXTRA_LIVE_TRANSCRIPT_ENABLED, enabled)
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun sendAction(context: Context, action: String) {

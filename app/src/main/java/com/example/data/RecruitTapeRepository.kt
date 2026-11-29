@@ -14,7 +14,19 @@ class RecruitTapeRepository(
     val allSummaries: Flow<List<MeetingSummaryEntity>> = db.meetingSummaryDao().observeAllSummaries()
 
     suspend fun ensureSummaryTemplatesSeeded() {
-        db.summaryTemplateDao().insertAllIfMissing(SummaryTemplateSeeder.builtInTemplates())
+        db.withTransaction {
+            val builtIns = SummaryTemplateSeeder.builtInTemplates()
+            db.summaryTemplateDao().insertAllIfMissing(builtIns)
+            builtIns.forEach { tpl ->
+                db.summaryTemplateDao().refreshBuiltInIfOutdated(
+                    id = tpl.id,
+                    title = tpl.title,
+                    description = tpl.description,
+                    markdownSections = tpl.markdownSections,
+                    updatedAt = tpl.updatedAt
+                )
+            }
+        }
     }
 
     suspend fun ensureModelCatalogSeeded() {

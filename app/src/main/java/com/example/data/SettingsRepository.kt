@@ -26,6 +26,11 @@ enum class InferenceEngineMode {
     BYO_ENDPOINT
 }
 
+enum class AudioCaptureMode {
+    SPEAKERPHONE_ROOM,
+    APP_AUDIO_AND_MIC
+}
+
 data class AppSettings(
     val archiveFormat: String = AudioArchiveFormat.M4A_AAC,
     val vadThresholdDb: Float = -35f,
@@ -44,7 +49,9 @@ data class AppSettings(
     val byoLlmConfigured: Boolean = false,
     val showConsentChecklist: Boolean = true,
     val onboardingCompleted: Boolean = false,
-    val defaultSummaryTemplateId: String = SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID
+    val defaultSummaryTemplateId: String = SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID,
+    val captureMode: AudioCaptureMode = AudioCaptureMode.SPEAKERPHONE_ROOM,
+    val liveTranscriptEnabled: Boolean = true
 )
 
 class KeystoreSecretBox {
@@ -118,6 +125,8 @@ class SettingsRepository(private val context: Context) {
         val SHOW_CONSENT_CHECKLIST = booleanPreferencesKey("show_consent_checklist")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val DEFAULT_SUMMARY_TEMPLATE_ID = stringPreferencesKey("default_summary_template_id")
+        val CAPTURE_MODE = stringPreferencesKey("capture_mode")
+        val LIVE_TRANSCRIPT_ENABLED = booleanPreferencesKey("live_transcript_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -142,7 +151,10 @@ class SettingsRepository(private val context: Context) {
             showConsentChecklist = prefs[Keys.SHOW_CONSENT_CHECKLIST] ?: true,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             defaultSummaryTemplateId = prefs[Keys.DEFAULT_SUMMARY_TEMPLATE_ID]
-                ?: SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID
+                ?: SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID,
+            captureMode = prefs[Keys.CAPTURE_MODE]?.let { runCatching { AudioCaptureMode.valueOf(it) }.getOrNull() }
+                ?: AudioCaptureMode.SPEAKERPHONE_ROOM,
+            liveTranscriptEnabled = prefs[Keys.LIVE_TRANSCRIPT_ENABLED] ?: true
         )
     }
 
@@ -205,6 +217,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDefaultSummaryTemplateId(templateId: String) {
         context.settingsDataStore.edit { it[Keys.DEFAULT_SUMMARY_TEMPLATE_ID] = templateId }
+    }
+
+    suspend fun setCaptureMode(mode: AudioCaptureMode) {
+        context.settingsDataStore.edit { it[Keys.CAPTURE_MODE] = mode.name }
+    }
+
+    suspend fun setLiveTranscriptEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.LIVE_TRANSCRIPT_ENABLED] = enabled }
     }
 
     suspend fun saveByoConfig(

@@ -1,6 +1,7 @@
 package com.example.audio
 
 import com.example.data.AudioArchiveFormat
+import com.example.data.AudioCaptureMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,12 @@ enum class RecordingPhase {
     PAUSED,
     SAVING
 }
+
+data class LiveTranscriptEntry(
+    val id: Long,
+    val timestampMs: Long,
+    val text: String
+)
 
 data class RecordingTelemetry(
     val phase: RecordingPhase = RecordingPhase.IDLE,
@@ -29,6 +36,11 @@ data class RecordingTelemetry(
     val aecBypassed: Boolean = true,
     val audioSourceLabel: String = "UNPROCESSED (AEC Off)",
     val audioFormat: String = AudioArchiveFormat.M4A_AAC,
+    val captureMode: AudioCaptureMode = AudioCaptureMode.SPEAKERPHONE_ROOM,
+    val internalAudioActive: Boolean = false,
+    val captureNotice: String? = null,
+    val liveTranscriptLines: List<LiveTranscriptEntry> = emptyList(),
+    val liveTranscriptStatus: String? = null,
     val linkedJdId: Long? = null,
     val lastSavedMeetingId: Long? = null,
     val lastSavedMeetingTitle: String = "",
@@ -42,6 +54,27 @@ object RecordingStateHolder {
 
     fun update(transform: (RecordingTelemetry) -> RecordingTelemetry) {
         _telemetry.update(transform)
+    }
+
+    fun appendLiveTranscript(entry: LiveTranscriptEntry) {
+        _telemetry.update { state ->
+            state.copy(
+                liveTranscriptLines = (state.liveTranscriptLines + entry).takeLast(120)
+            )
+        }
+    }
+
+    fun clearLiveTranscript() {
+        _telemetry.update {
+            it.copy(
+                liveTranscriptLines = emptyList(),
+                liveTranscriptStatus = null
+            )
+        }
+    }
+
+    fun clearCaptureNotice() {
+        _telemetry.update { it.copy(captureNotice = null) }
     }
 
     fun clearLastSaved() {
