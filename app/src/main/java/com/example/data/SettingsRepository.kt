@@ -31,6 +31,25 @@ enum class AudioCaptureMode {
     APP_AUDIO_AND_MIC
 }
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+enum class AppAccentColor(val label: String) {
+    STUDIO_RED("Crimson Glow"),
+    LIME_GREEN("Electric Lime"),
+    SMOKY_BLUE("Cobalt Pulse"),
+    SUBTLE_ORANGE("Amber Spark")
+}
+
+enum class ReadingTextScale(val label: String, val scaleFactor: Float) {
+    COMPACT("Compact", 0.92f),
+    DEFAULT("Default", 1.0f),
+    LARGE("Large", 1.12f)
+}
+
 data class AppSettings(
     val archiveFormat: String = AudioArchiveFormat.M4A_AAC,
     val vadThresholdDb: Float = -35f,
@@ -51,7 +70,12 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val defaultSummaryTemplateId: String = SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID,
     val captureMode: AudioCaptureMode = AudioCaptureMode.SPEAKERPHONE_ROOM,
-    val liveTranscriptEnabled: Boolean = true
+    val liveTranscriptEnabled: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val accentColor: AppAccentColor = AppAccentColor.STUDIO_RED,
+    val readingTextScale: ReadingTextScale = ReadingTextScale.DEFAULT,
+    val hapticsEnabled: Boolean = true,
+    val smoothAnimations: Boolean = true
 )
 
 class KeystoreSecretBox {
@@ -127,6 +151,11 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_SUMMARY_TEMPLATE_ID = stringPreferencesKey("default_summary_template_id")
         val CAPTURE_MODE = stringPreferencesKey("capture_mode")
         val LIVE_TRANSCRIPT_ENABLED = booleanPreferencesKey("live_transcript_enabled")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACCENT_COLOR = stringPreferencesKey("accent_color")
+        val READING_TEXT_SCALE = stringPreferencesKey("reading_text_scale")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val SMOOTH_ANIMATIONS = booleanPreferencesKey("smooth_animations")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -154,7 +183,15 @@ class SettingsRepository(private val context: Context) {
                 ?: SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID,
             captureMode = prefs[Keys.CAPTURE_MODE]?.let { runCatching { AudioCaptureMode.valueOf(it) }.getOrNull() }
                 ?: AudioCaptureMode.SPEAKERPHONE_ROOM,
-            liveTranscriptEnabled = prefs[Keys.LIVE_TRANSCRIPT_ENABLED] ?: true
+            liveTranscriptEnabled = prefs[Keys.LIVE_TRANSCRIPT_ENABLED] ?: true,
+            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
+                ?: AppThemeMode.DARK,
+            accentColor = prefs[Keys.ACCENT_COLOR]?.let { runCatching { AppAccentColor.valueOf(it) }.getOrNull() }
+                ?: AppAccentColor.STUDIO_RED,
+            readingTextScale = prefs[Keys.READING_TEXT_SCALE]?.let { runCatching { ReadingTextScale.valueOf(it) }.getOrNull() }
+                ?: ReadingTextScale.DEFAULT,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            smoothAnimations = prefs[Keys.SMOOTH_ANIMATIONS] ?: true
         )
     }
 
@@ -225,6 +262,26 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLiveTranscriptEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.LIVE_TRANSCRIPT_ENABLED] = enabled }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAccentColor(accent: AppAccentColor) {
+        context.settingsDataStore.edit { it[Keys.ACCENT_COLOR] = accent.name }
+    }
+
+    suspend fun setReadingTextScale(scale: ReadingTextScale) {
+        context.settingsDataStore.edit { it[Keys.READING_TEXT_SCALE] = scale.name }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setSmoothAnimations(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SMOOTH_ANIMATIONS] = enabled }
     }
 
     suspend fun saveByoConfig(

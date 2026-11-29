@@ -1,15 +1,28 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,8 +32,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,20 +44,342 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.VadSegmentEntity
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+import androidx.compose.ui.graphics.graphicsLayer
+
+fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.96f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val smooth = RecruitTapeTokens.prefs.smoothAnimations
+    val scaleState = animateFloatAsState(
+        targetValue = if (isPressed && smooth) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "pressScale"
+    )
+    this.graphicsLayer {
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
+    }
+}
+
+@Composable
+fun LiveMiniEqualizer(
+    color: Color = RecruitTapeTokens.colors.studioAccent,
+    modifier: Modifier = Modifier
+) {
+    val smooth = RecruitTapeTokens.prefs.smoothAnimations
+    val transition = rememberInfiniteTransition(label = "miniEq")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq1"
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq2"
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq3"
+    )
+    val heights = if (smooth) listOf(bar1, bar2, bar3) else listOf(0.55f, 0.95f, 0.65f)
+
+    Row(
+        modifier = modifier.height(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        heights.forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height((12f * frac).dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
+fun CircularAudioPulseVisualizer(
+    amplitude: Float,
+    radialBands: List<Float>,
+    isRecording: Boolean,
+    isPaused: Boolean,
+    isSpeechDetected: Boolean,
+    isSaving: Boolean,
+    onClick: () -> Unit,
+    buttonTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    val smooth = RecruitTapeTokens.prefs.smoothAnimations
+    val accent = RecruitTapeTokens.colors.studioAccent
+    val onAccent = RecruitTapeTokens.colors.onStudioAccent
+    val pausedInk = RecruitTapeTokens.colors.modifiedInk
+    val hairlineStrong = RecruitTapeTokens.colors.hairlineStrong
+    val isActive = isRecording || isPaused
+
+    val smoothedAmplitude by animateFloatAsState(
+        targetValue = if (isRecording) amplitude.coerceIn(0f, 1f) else 0f,
+        animationSpec = if (smooth) {
+            spring(dampingRatio = 0.72f, stiffness = 460f)
+        } else {
+            tween(0)
+        },
+        label = "circularAmp"
+    )
+
+    val ringAccentColor by animateColorAsState(
+        targetValue = when {
+            isRecording && isSpeechDetected -> accent
+            isRecording -> accent.copy(alpha = 0.72f)
+            isPaused -> pausedInk
+            else -> hairlineStrong
+        },
+        animationSpec = tween(if (smooth) 220 else 0),
+        label = "ringAccentColor"
+    )
+
+    val infiniteTransition = rememberInfiniteTransition(label = "pulseRingMotion")
+    val idleBreath by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "idleBreath"
+    )
+    val ripplePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ripplePhase"
+    )
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val buttonContainerColor by animateColorAsState(
+        targetValue = if (isActive) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            accent
+        },
+        animationSpec = tween(if (smooth) 220 else 0),
+        label = "recordButtonBg"
+    )
+    val buttonIconTint by animateColorAsState(
+        targetValue = if (isActive) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            onAccent
+        },
+        animationSpec = tween(if (smooth) 220 else 0),
+        label = "recordButtonTint"
+    )
+    val buttonBreathScale by animateFloatAsState(
+        targetValue = if (isRecording) 1.0f + (smoothedAmplitude * 0.06f) else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        label = "recordButtonLiveScale"
+    )
+
+    Box(
+        modifier = modifier.size(152.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val buttonRadius = 36.dp.toPx()
+            val maxOuterRadius = (size.minDimension / 2f) - 4.dp.toPx()
+
+            if (isRecording) {
+                // Soft ambient acoustic halo behind the button
+                val haloRadius = buttonRadius + 10.dp.toPx() + (smoothedAmplitude * 24.dp.toPx())
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            ringAccentColor.copy(alpha = 0.24f + smoothedAmplitude * 0.16f),
+                            ringAccentColor.copy(alpha = 0.0f)
+                        ),
+                        center = center,
+                        radius = haloRadius.coerceAtLeast(buttonRadius + 4.dp.toPx())
+                    ),
+                    radius = haloRadius,
+                    center = center
+                )
+
+                // Expanding concentric acoustic pulse rings
+                if (smooth) {
+                    val pulse1Radius = buttonRadius + 8.dp.toPx() + ripplePhase * (maxOuterRadius - buttonRadius - 8.dp.toPx())
+                    val pulse1Alpha = ((1f - ripplePhase) * (0.28f + smoothedAmplitude * 0.42f)).coerceIn(0f, 0.7f)
+                    drawCircle(
+                        color = ringAccentColor.copy(alpha = pulse1Alpha),
+                        radius = pulse1Radius,
+                        center = center,
+                        style = Stroke(width = (1.6f + smoothedAmplitude * 1.4f).dp.toPx())
+                    )
+
+                    val phase2 = (ripplePhase + 0.5f) % 1f
+                    val pulse2Radius = buttonRadius + 8.dp.toPx() + phase2 * (maxOuterRadius - buttonRadius - 8.dp.toPx())
+                    val pulse2Alpha = ((1f - phase2) * (0.22f + smoothedAmplitude * 0.34f)).coerceIn(0f, 0.55f)
+                    drawCircle(
+                        color = ringAccentColor.copy(alpha = pulse2Alpha),
+                        radius = pulse2Radius,
+                        center = center,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+
+                // 32 radial live microphone waveform bars around the circular button
+                val barCount = 32
+                val innerR = buttonRadius + 8.dp.toPx()
+                val maxBarLen = (maxOuterRadius - innerR).coerceAtLeast(10.dp.toPx())
+                val bands = if (radialBands.isNotEmpty()) radialBands else List(16) { smoothedAmplitude }
+
+                for (i in 0 until barCount) {
+                    val angleRad = (2.0 * PI * i / barCount) - (PI / 2.0)
+                    // Mirror bands around left/right halves for balanced studio dial aesthetics
+                    val bandIdx = if (i < barCount / 2) {
+                        (i * bands.size) / (barCount / 2)
+                    } else {
+                        ((barCount - 1 - i) * bands.size) / (barCount / 2)
+                    }.coerceIn(0, bands.lastIndex)
+
+                    val rawLevel = (bands[bandIdx] * 0.78f + smoothedAmplitude * 0.38f).coerceIn(0.08f, 1f)
+                    val barLen = (3.5.dp.toPx() + maxBarLen * rawLevel)
+                    val cosA = cos(angleRad).toFloat()
+                    val sinA = sin(angleRad).toFloat()
+
+                    val start = Offset(center.x + cosA * innerR, center.y + sinA * innerR)
+                    val end = Offset(center.x + cosA * (innerR + barLen), center.y + sinA * (innerR + barLen))
+                    val barAlpha = (0.38f + rawLevel * 0.62f).coerceIn(0.35f, 1f)
+
+                    drawLine(
+                        color = ringAccentColor.copy(alpha = barAlpha),
+                        start = start,
+                        end = end,
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            } else if (isPaused) {
+                // Steady amber-ochre paused dial
+                drawCircle(
+                    color = pausedInk.copy(alpha = 0.14f),
+                    radius = buttonRadius + 14.dp.toPx(),
+                    center = center
+                )
+                drawCircle(
+                    color = pausedInk.copy(alpha = 0.55f),
+                    radius = buttonRadius + 14.dp.toPx(),
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            } else {
+                // Calm idle studio dial with gentle breathing halo
+                val breathFactor = if (smooth) idleBreath else 0.5f
+                val outerRingR = buttonRadius + 11.dp.toPx() + breathFactor * 5.dp.toPx()
+                drawCircle(
+                    color = accent.copy(alpha = 0.09f + breathFactor * 0.06f),
+                    radius = outerRingR,
+                    center = center
+                )
+                drawCircle(
+                    color = accent.copy(alpha = 0.22f + breathFactor * 0.12f),
+                    radius = outerRingR,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+                drawCircle(
+                    color = hairlineStrong.copy(alpha = 0.55f),
+                    radius = buttonRadius + 24.dp.toPx(),
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+        }
+
+        // Tactile Center Start / Stop Record Button
+        Surface(
+            modifier = Modifier
+                .size(72.dp)
+                .scale(buttonBreathScale)
+                .pressScale(interactionSource, pressedScale = 0.93f)
+                .testTag(buttonTestTag),
+            shape = CircleShape,
+            color = buttonContainerColor,
+            shadowElevation = if (isRecording) 6.dp else 3.dp,
+            enabled = !isSaving,
+            interactionSource = interactionSource,
+            onClick = onClick
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = buttonIconTint,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(26.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isActive) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = if (isActive) "Stop recording" else "Start recording",
+                        tint = buttonIconTint,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun EditorialMasthead(
@@ -62,12 +400,7 @@ fun EditorialMasthead(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isLiveDotVisible) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(RecruitTapeTokens.colors.studioAccent)
-                        )
+                        LiveMiniEqualizer(color = RecruitTapeTokens.colors.studioAccent)
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
@@ -105,14 +438,42 @@ fun EditorialMasthead(
 fun EditorialCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = RecruitTapeTokens.colors.hairline,
+    borderColor: Color? = null,
+    glowAccent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val isDark = RecruitTapeTokens.prefs.isDarkTheme
+    val colors = RecruitTapeTokens.colors
+    val resolvedContainer = if (isDark && containerColor == MaterialTheme.colorScheme.surface) {
+        containerColor.copy(alpha = 0.86f)
+    } else {
+        containerColor
+    }
+    val borderStroke = when {
+        glowAccent -> BorderStroke(
+            width = 1.25.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    colors.auroraPrimary.copy(alpha = 0.72f),
+                    colors.auroraSecondary.copy(alpha = 0.28f)
+                )
+            )
+        )
+        borderColor != null -> BorderStroke(1.dp, borderColor)
+        else -> BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(colors.glassBorderTop, colors.glassBorderBottom)
+            )
+        )
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        color = resolvedContainer,
+        border = borderStroke,
+        shadowElevation = if (isDark) 0.dp else 2.dp,
         tonalElevation = 0.dp
     ) {
         Column(
@@ -132,8 +493,9 @@ fun EditorialBadge(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = containerColor
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.22f))
     ) {
         Text(
             text = label,

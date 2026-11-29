@@ -6,11 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.data.AppAccentColor
 import com.example.data.AppSettings
+import com.example.data.AppThemeMode
 import com.example.data.InferenceEngineMode
 import com.example.data.LocalModelEntity
 import com.example.data.ModelKind
 import com.example.data.ModelStatus
+import com.example.data.ReadingTextScale
 import com.example.data.RecruitTapeRepository
 import com.example.data.SettingsRepository
 import com.example.data.SummaryTemplateEntity
@@ -162,6 +165,26 @@ class ModelsViewModel(
 
     fun setArchiveFormat(format: String) {
         viewModelScope.launch { settingsRepository.setArchiveFormat(format) }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+    }
+
+    fun setAccentColor(accent: AppAccentColor) {
+        viewModelScope.launch { settingsRepository.setAccentColor(accent) }
+    }
+
+    fun setReadingTextScale(scale: ReadingTextScale) {
+        viewModelScope.launch { settingsRepository.setReadingTextScale(scale) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setHapticsEnabled(enabled) }
+    }
+
+    fun setSmoothAnimations(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setSmoothAnimations(enabled) }
     }
 
     fun setDefaultSummaryTemplateId(templateId: String) {

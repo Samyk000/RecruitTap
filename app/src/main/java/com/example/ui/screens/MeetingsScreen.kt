@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,9 +57,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.formatDurationClock
 import com.example.data.MeetingEntity
 import com.example.data.MeetingProcessingState
+import com.example.ui.components.AmbientStudioBackground
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
+import com.example.ui.components.pressScale
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.viewmodel.MeetingsViewModel
 import java.text.SimpleDateFormat
@@ -109,21 +119,11 @@ fun MeetingsScreen(
         )
     }
 
-    if (!isExpandedWidth && selectedMeetingId != null) {
-        MeetingDetailScreen(
-            viewModel = viewModel,
-            onBack = { viewModel.selectMeeting(null) },
-            modifier = modifier
-        )
-        return
-    }
+    val smoothAnimations = RecruitTapeTokens.prefs.smoothAnimations
 
     val listPane: @Composable (Modifier) -> Unit = { paneMod ->
-        Column(
-            modifier = paneMod
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
+        AmbientStudioBackground(modifier = paneMod) {
+            Column(modifier = Modifier.fillMaxSize()) {
             EditorialMasthead(
                 eyebrow = "MEETING ARCHIVE · ${meetings.size} RECORDINGS",
                 title = "Meetings"
@@ -231,6 +231,7 @@ fun MeetingsScreen(
                 }
             }
         }
+        }
     }
 
     if (isExpandedWidth) {
@@ -269,7 +270,34 @@ fun MeetingsScreen(
             }
         }
     } else {
-        listPane(modifier)
+        AnimatedContent(
+            targetState = selectedMeetingId,
+            transitionSpec = {
+                if (!smoothAnimations) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else if (targetState != null) {
+                    // Opening detail: slide in gently from the right
+                    (slideInHorizontally(tween(240)) { width -> width / 5 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(200)) { width -> -width / 10 } + fadeOut(tween(180)))
+                } else {
+                    // Returning to list: slide back to the right
+                    (slideInHorizontally(tween(240)) { width -> -width / 10 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(200)) { width -> width / 5 } + fadeOut(tween(180)))
+                }
+            },
+            label = "meetingsListDetailTransition",
+            modifier = modifier.fillMaxSize()
+        ) { activeId ->
+            if (activeId != null) {
+                MeetingDetailScreen(
+                    viewModel = viewModel,
+                    onBack = { viewModel.selectMeeting(null) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                listPane(Modifier.fillMaxSize())
+            }
+        }
     }
 }
 
@@ -314,17 +342,31 @@ private fun MeetingArchiveCard(
         )
     }
 
+    val cardInteraction = remember { MutableInteractionSource() }
+    val isDark = RecruitTapeTokens.prefs.isDarkTheme
+    val colors = RecruitTapeTokens.colors
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressScale(cardInteraction, pressedScale = 0.98f)
             .testTag("meeting_card_${meeting.id}"),
         shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else RecruitTapeTokens.colors.hairline
-        )
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer
+            isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+            else -> MaterialTheme.colorScheme.surface
+        },
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, colors.studioAccent)
+        } else {
+            BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(colors.glassBorderTop, colors.glassBorderBottom))
+            )
+        },
+        shadowElevation = if (isDark) 0.dp else 2.dp,
+        interactionSource = cardInteraction,
+        onClick = onClick
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(

@@ -5,10 +5,20 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,22 +33,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -69,40 +88,55 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.audio.formatFileSize
+import com.example.data.AppAccentColor
 import com.example.data.AppSettings
+import com.example.data.AppThemeMode
 import com.example.data.AudioArchiveFormat
 import com.example.data.InferenceEngineMode
 import com.example.data.LocalModelEntity
 import com.example.data.ModelKind
 import com.example.data.ModelStatus
+import com.example.data.ReadingTextScale
 import com.example.engine.DeviceHardwareProfile
 import com.example.engine.HardwareInspector
 import com.example.engine.ModelCompatibility
+import com.example.ui.components.AmbientStudioBackground
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.InlineStatusBanner
 import com.example.ui.components.MonoMetricBlock
+import com.example.ui.components.MorphingDownloadButton
 import com.example.ui.components.TemplateManagerSheet
+import com.example.ui.components.pressScale
 import com.example.ui.theme.RecruitTapeTokens
+import com.example.ui.theme.previewAccentAuroraColors
+import com.example.ui.theme.previewAccentSwatchColor
 import com.example.ui.viewmodel.ModelsViewModel
 
 private enum class SettingsTab(val label: String) {
-    ACTIVE_SETUP("Active Setup"),
-    LOCAL_MODELS("Local Models"),
-    CLOUD_BYO("Cloud BYO")
+    ACTIVE_SETUP("Setup"),
+    LOCAL_MODELS("Local"),
+    CLOUD_BYO("Cloud"),
+    APPEARANCE("Style")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -190,12 +224,9 @@ fun ModelsScreen(
             ?: ""
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        EditorialMasthead(
+    AmbientStudioBackground(modifier = modifier) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            EditorialMasthead(
             eyebrow = "MODELS & ENGINE SETTINGS · v${BuildConfig.VERSION_NAME}",
             title = "Settings",
             trailing = {
@@ -222,9 +253,11 @@ fun ModelsScreen(
             }
         )
 
-        // 3 Segmented Tabs: Active Setup | Local Models | Cloud BYO
+        // 4 Compact Segmented Tabs: Setup | Local | Cloud | Style
+        val haptic = LocalHapticFeedback.current
+        val uiPrefs = RecruitTapeTokens.prefs
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (uiPrefs.isDarkTheme) 0.72f else 0.88f),
             modifier = Modifier.fillMaxWidth()
         ) {
             SingleChoiceSegmentedButtonRow(
@@ -235,17 +268,26 @@ fun ModelsScreen(
                 SettingsTab.entries.forEachIndexed { idx, tab ->
                     SegmentedButton(
                         selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
+                        onClick = {
+                            if (selectedTab != tab) {
+                                if (uiPrefs.hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                selectedTab = tab
+                            }
+                        },
                         shape = SegmentedButtonDefaults.itemShape(
                             index = idx,
                             count = SettingsTab.entries.size
                         ),
+                        icon = {},
                         modifier = Modifier.testTag("settings_tab_${tab.name.lowercase()}")
                     ) {
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -265,55 +307,83 @@ fun ModelsScreen(
             }
         }
 
-        when (selectedTab) {
-            SettingsTab.ACTIVE_SETUP -> ActiveSetupTab(
-                settings = settings,
-                activeTemplateTitle = summaryTemplates.firstOrNull { it.id == settings.defaultSummaryTemplateId }?.title
-                    ?: summaryTemplates.firstOrNull()?.title
-                    ?: "Hiring Intake & Q&A Brief",
-                templateCount = summaryTemplates.size,
-                hardware = hardware,
-                downloadedVoiceModels = downloadedVoiceModels,
-                downloadedLlmModels = downloadedLlmModels,
-                effectiveVoiceId = effectiveVoiceId,
-                effectiveLlmId = effectiveLlmId,
-                onSelectSttMode = viewModel::setSttMode,
-                onSelectLlmMode = viewModel::setLlmMode,
-                onSelectLocalModel = viewModel::selectLocalModel,
-                onManageTemplates = { showTemplatesSheet = true },
-                onSelectArchiveFormat = viewModel::setArchiveFormat,
-                onGoToLocalModels = { selectedTab = SettingsTab.LOCAL_MODELS },
-                onGoToCloudByo = { selectedTab = SettingsTab.CLOUD_BYO }
-            )
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                if (!uiPrefs.smoothAnimations) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val slideDir = if (forward) 1 else -1
+                    (slideInHorizontally(tween(220)) { width -> slideDir * (width / 8) } +
+                        fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(180)) { width -> -slideDir * (width / 10) } +
+                            fadeOut(tween(160)))
+                }
+            },
+            label = "settingsTabTransition",
+            modifier = Modifier.weight(1f)
+        ) { tab ->
+            when (tab) {
+                SettingsTab.ACTIVE_SETUP -> ActiveSetupTab(
+                    settings = settings,
+                    activeTemplateTitle = summaryTemplates.firstOrNull { it.id == settings.defaultSummaryTemplateId }?.title
+                        ?: summaryTemplates.firstOrNull()?.title
+                        ?: "Hiring Intake & Q&A Brief",
+                    templateCount = summaryTemplates.size,
+                    hardware = hardware,
+                    downloadedVoiceModels = downloadedVoiceModels,
+                    downloadedLlmModels = downloadedLlmModels,
+                    effectiveVoiceId = effectiveVoiceId,
+                    effectiveLlmId = effectiveLlmId,
+                    onSelectSttMode = viewModel::setSttMode,
+                    onSelectLlmMode = viewModel::setLlmMode,
+                    onSelectLocalModel = viewModel::selectLocalModel,
+                    onManageTemplates = { showTemplatesSheet = true },
+                    onSelectArchiveFormat = viewModel::setArchiveFormat,
+                    onGoToLocalModels = { selectedTab = SettingsTab.LOCAL_MODELS },
+                    onGoToCloudByo = { selectedTab = SettingsTab.CLOUD_BYO }
+                )
 
-            SettingsTab.LOCAL_MODELS -> LocalModelsTab(
-                voiceModels = voiceModels,
-                llmModels = llmModels,
-                settings = settings,
-                effectiveVoiceId = effectiveVoiceId,
-                effectiveLlmId = effectiveLlmId,
-                hardware = hardware,
-                onDownload = ::startDownloadWithPermission,
-                onPause = viewModel::pauseDownload,
-                onSelectModel = viewModel::selectLocalModel,
-                onDelete = viewModel::deleteModel
-            )
+                SettingsTab.LOCAL_MODELS -> LocalModelsTab(
+                    voiceModels = voiceModels,
+                    llmModels = llmModels,
+                    settings = settings,
+                    effectiveVoiceId = effectiveVoiceId,
+                    effectiveLlmId = effectiveLlmId,
+                    hardware = hardware,
+                    onDownload = ::startDownloadWithPermission,
+                    onPause = viewModel::pauseDownload,
+                    onSelectModel = viewModel::selectLocalModel,
+                    onDelete = viewModel::deleteModel
+                )
 
-            SettingsTab.CLOUD_BYO -> CloudByoTab(
-                settings = settings,
-                testingConnection = feedback.testingConnection,
-                onSaveByo = { baseUrl, modelId, sttUrl, sttModel, key ->
-                    viewModel.saveByoConfig(
-                        baseUrl = baseUrl,
-                        modelId = modelId,
-                        sttBaseUrl = sttUrl,
-                        sttModelId = sttModel,
-                        newApiKey = key
-                    )
-                },
-                onTestConnection = viewModel::testByoConnection,
-                onClearApiKey = viewModel::clearByoApiKey
-            )
+                SettingsTab.CLOUD_BYO -> CloudByoTab(
+                    settings = settings,
+                    testingConnection = feedback.testingConnection,
+                    onSaveByo = { baseUrl, modelId, sttUrl, sttModel, key ->
+                        viewModel.saveByoConfig(
+                            baseUrl = baseUrl,
+                            modelId = modelId,
+                            sttBaseUrl = sttUrl,
+                            sttModelId = sttModel,
+                            newApiKey = key
+                        )
+                    },
+                    onTestConnection = viewModel::testByoConnection,
+                    onClearApiKey = viewModel::clearByoApiKey
+                )
+
+                SettingsTab.APPEARANCE -> AppearanceTab(
+                    settings = settings,
+                    onSelectThemeMode = viewModel::setThemeMode,
+                    onSelectAccentColor = viewModel::setAccentColor,
+                    onSelectReadingScale = viewModel::setReadingTextScale,
+                    onToggleHaptics = viewModel::setHapticsEnabled,
+                    onToggleSmoothAnimations = viewModel::setSmoothAnimations
+                )
+            }
+        }
         }
     }
 
@@ -902,30 +972,82 @@ private fun CloudByoTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                // Single-line compact 4-provider preset row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedButton(onClick = {
-                        byoBaseUrl = "https://openrouter.ai/api/v1"
-                        byoModelId = "openai/gpt-4o-mini"
-                    }) { Text("OpenRouter") }
-                    OutlinedButton(onClick = {
-                        byoBaseUrl = "https://api.openai.com/v1"
-                        byoModelId = "gpt-4o-mini"
-                        byoSttUrl = "https://api.openai.com/v1"
-                        byoSttModel = "whisper-1"
-                    }) { Text("OpenAI") }
-                    OutlinedButton(onClick = {
-                        byoBaseUrl = "https://api.groq.com/openai/v1"
-                        byoModelId = "llama-3.3-70b-versatile"
-                        byoSttUrl = "https://api.groq.com/openai/v1"
-                        byoSttModel = "whisper-large-v3-turbo"
-                    }) { Text("Groq") }
-                    OutlinedButton(onClick = {
-                        byoBaseUrl = "http://127.0.0.1:11434/v1"
-                        byoModelId = "qwen2.5:3b"
-                    }) { Text("Local Ollama") }
+                    val presets = listOf(
+                        Triple("OpenRouter", "openrouter.ai") {
+                            byoBaseUrl = "https://openrouter.ai/api/v1"
+                            byoModelId = "openai/gpt-4o-mini"
+                        },
+                        Triple("OpenAI", "api.openai.com") {
+                            byoBaseUrl = "https://api.openai.com/v1"
+                            byoModelId = "gpt-4o-mini"
+                            byoSttUrl = "https://api.openai.com/v1"
+                            byoSttModel = "whisper-1"
+                        },
+                        Triple("Groq", "api.groq.com") {
+                            byoBaseUrl = "https://api.groq.com/openai/v1"
+                            byoModelId = "llama-3.3-70b-versatile"
+                            byoSttUrl = "https://api.groq.com/openai/v1"
+                            byoSttModel = "whisper-large-v3-turbo"
+                        },
+                        Triple("Ollama", "11434") {
+                            byoBaseUrl = "http://127.0.0.1:11434/v1"
+                            byoModelId = "qwen2.5:3b"
+                        }
+                    )
+                    presets.forEach { (label, urlMarker, onPick) ->
+                        val isActive = byoBaseUrl.contains(urlMarker, ignoreCase = true)
+                        val interaction = remember { MutableInteractionSource() }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .pressScale(interaction)
+                                .testTag("byo_preset_${label.lowercase()}"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isActive) {
+                                RecruitTapeTokens.colors.studioAccentContainer
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            },
+                            border = BorderStroke(
+                                width = if (isActive) 1.4.dp else 1.dp,
+                                color = if (isActive) {
+                                    RecruitTapeTokens.colors.studioAccent
+                                } else {
+                                    RecruitTapeTokens.colors.hairlineStrong
+                                }
+                            ),
+                            interactionSource = interaction,
+                            onClick = onPick
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isActive) {
+                                        RecruitTapeTokens.colors.studioAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onBackground
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1179,18 +1301,13 @@ private fun ModelCatalogCard(
             }
         }
 
-        if (model.status == ModelStatus.DOWNLOADING || model.status == ModelStatus.PAUSED || model.status == ModelStatus.VERIFYING) {
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { if (model.status == ModelStatus.VERIFYING) 1f else progress },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(4.dp))
+        if (model.status == ModelStatus.DOWNLOADING || model.status == ModelStatus.PAUSED) {
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = when (model.status) {
-                    ModelStatus.VERIFYING -> "Verifying & extracting model files…"
-                    ModelStatus.PAUSED -> "Paused · ${formatFileSize(model.downloadedBytes)} / ${formatFileSize(model.sizeBytes)}"
-                    else -> "${(progress * 100).toInt()}% · ${formatFileSize(model.downloadedBytes)} / ${formatFileSize(model.sizeBytes)} · Status bar active"
+                text = if (model.status == ModelStatus.PAUSED) {
+                    "Paused · ${formatFileSize(model.downloadedBytes)} / ${formatFileSize(model.sizeBytes)}"
+                } else {
+                    "${formatFileSize(model.downloadedBytes)} / ${formatFileSize(model.sizeBytes)} · Status bar active"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1207,84 +1324,298 @@ private fun ModelCatalogCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            when {
-                model.status == ModelStatus.NOT_DOWNLOADED || model.status == ModelStatus.FAILED -> {
-                    Button(
-                        onClick = onDownload,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("download_model_${model.id}")
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (model.status == ModelStatus.FAILED) "Retry Download" else "Download")
-                    }
+        MorphingDownloadButton(
+            modelId = model.id,
+            status = model.status,
+            progress = progress,
+            isActiveSelected = isActiveSelected,
+            onDownload = onDownload,
+            onPause = onPause,
+            onUseModel = onUseModel
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearanceTab(
+    settings: AppSettings,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectAccentColor: (AppAccentColor) -> Unit,
+    onSelectReadingScale: (ReadingTextScale) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onToggleSmoothAnimations: (Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val uiPrefs = RecruitTapeTokens.prefs
+
+    fun tick() {
+        if (uiPrefs.hapticsEnabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Theme Mode (System / Light / Dark)
+        item {
+            EditorialCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (uiPrefs.isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                        contentDescription = null,
+                        tint = RecruitTapeTokens.colors.studioAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(text = "Theme", style = MaterialTheme.typography.titleMedium)
                 }
-                model.status == ModelStatus.DOWNLOADING -> {
-                    OutlinedButton(
-                        onClick = onPause,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("pause_model_${model.id}")
-                    ) {
-                        Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pause")
-                    }
-                }
-                model.status == ModelStatus.PAUSED -> {
-                    Button(
-                        onClick = onDownload,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("resume_model_${model.id}")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Resume")
-                    }
-                }
-                model.status == ModelStatus.VERIFYING -> {
-                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.height(48.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Preparing…")
-                    }
-                }
-                isReady && !isActiveSelected -> {
-                    Button(
-                        onClick = onUseModel,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RecruitTapeTokens.colors.studioAccent,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("use_model_${model.id}")
-                    ) {
-                        Text("Use This Model")
-                    }
-                }
-                isReady && isActiveSelected -> {
-                    OutlinedButton(
-                        onClick = {},
-                        enabled = false,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("active_model_${model.id}")
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = RecruitTapeTokens.colors.addedInk,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Active", color = RecruitTapeTokens.colors.addedInk)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Switch between Archival Paper light mode, Obsidian Studio dark mode, or follow your phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AppThemeMode.entries.forEachIndexed { idx, mode ->
+                        val icon = when (mode) {
+                            AppThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
+                            AppThemeMode.LIGHT -> Icons.Outlined.LightMode
+                            AppThemeMode.DARK -> Icons.Outlined.DarkMode
+                        }
+                        SegmentedButton(
+                            selected = settings.themeMode == mode,
+                            onClick = {
+                                tick()
+                                onSelectThemeMode(mode)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(idx, AppThemeMode.entries.size),
+                            icon = {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
+                        ) {
+                            Text(mode.label, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
         }
+
+        // 2. Full-App Accent Color Picker (Studio Red, Lime Green, Smoky Blue, Subtle Orange)
+        item {
+            EditorialCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Palette,
+                        contentDescription = null,
+                        tint = RecruitTapeTokens.colors.studioAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(text = "Accent Color", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Re-tints the record ring, active highlights, progress bars, and primary buttons across the entire app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppAccentColor.entries.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { accent ->
+                                val isSelected = settings.accentColor == accent
+                                val swatchColor = previewAccentSwatchColor(accent, uiPrefs.isDarkTheme)
+                                val auroraColors = previewAccentAuroraColors(accent, uiPrefs.isDarkTheme)
+                                val borderColor by animateColorAsState(
+                                    targetValue = if (isSelected) swatchColor else RecruitTapeTokens.colors.hairline,
+                                    animationSpec = tween(if (uiPrefs.smoothAnimations) 220 else 0),
+                                    label = "accentSwatchBorder"
+                                )
+                                val interaction = remember { MutableInteractionSource() }
+
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp)
+                                        .pressScale(interaction)
+                                        .testTag("accent_swatch_${accent.name.lowercase()}"),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (isSelected) {
+                                        swatchColor.copy(alpha = if (uiPrefs.isDarkTheme) 0.18f else 0.12f)
+                                    } else {
+                                        MaterialTheme.colorScheme.background.copy(alpha = if (uiPrefs.isDarkTheme) 0.65f else 1f)
+                                    },
+                                    border = BorderStroke(if (isSelected) 1.8.dp else 1.dp, borderColor),
+                                    interactionSource = interaction,
+                                    onClick = {
+                                        tick()
+                                        onSelectAccentColor(accent)
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(colors = auroraColors)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = RecruitTapeTokens.colors.onStudioAccent,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = accent.label,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                            ),
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Reading Text Size & Feel (Important Essentials Only)
+        item {
+            EditorialCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.FormatSize,
+                        contentDescription = null,
+                        tint = RecruitTapeTokens.colors.studioAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(text = "Reading Text Size", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Adjusts transcript and summary readability across Meetings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    ReadingTextScale.entries.forEachIndexed { idx, scale ->
+                        SegmentedButton(
+                            selected = settings.readingTextScale == scale,
+                            onClick = {
+                                tick()
+                                onSelectReadingScale(scale)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(idx, ReadingTextScale.entries.size),
+                            modifier = Modifier.testTag("text_scale_${scale.name.lowercase()}")
+                        ) {
+                            Text(scale.label, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Hiring Manager: \"We need hands-on Kotlin architecture skills and clean API design.\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                Spacer(Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.TouchApp,
+                        contentDescription = null,
+                        tint = RecruitTapeTokens.colors.studioAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(text = "Interaction & Motion", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(text = "Haptic Feedback", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Subtle tactile confirmation when recording or switching views.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.hapticsEnabled,
+                        onCheckedChange = onToggleHaptics,
+                        modifier = Modifier.testTag("appearance_haptics_switch")
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(text = "Smooth Animations", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Fluid page transitions, live pulse rings, and press micro-interactions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.smoothAnimations,
+                        onCheckedChange = onToggleSmoothAnimations,
+                        modifier = Modifier.testTag("appearance_animations_switch")
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }

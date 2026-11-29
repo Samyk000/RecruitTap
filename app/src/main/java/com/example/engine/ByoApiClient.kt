@@ -5,8 +5,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -17,16 +19,24 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "ByoApiClient"
 
 class ByoApiClient {
+    private val activeStreamCall = AtomicReference<Call?>(null)
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    fun cancelActiveCall() {
+        activeStreamCall.getAndSet(null)?.cancel()
+    }
 
     fun validateEndpointUrl(rawUrl: String): String {
         val cleaned = rawUrl.trim().trimEnd('/')
@@ -122,6 +132,12 @@ class ByoApiClient {
             }
 
             val call = client.newCall(reqBuilder.build())
+            activeStreamCall.set(call)
+            val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    call.cancel()
+                }
+            }
             val output = StringBuilder()
 
             try {
@@ -164,7 +180,6 @@ class ByoApiClient {
                             val payload = if (trimmed.startsWith("data:")) {
                                 trimmed.removePrefix("data:").trim()
                             } else if (trimmed.startsWith("{")) {
-                                // Fallback for providers returning raw JSON without SSE prefix
                                 trimmed
                             } else {
                                 continue
@@ -189,6 +204,18 @@ class ByoApiClient {
             } catch (ce: CancellationException) {
                 call.cancel()
                 throw ce
+            } catch (ioe: IOException) {
+                if (call.isCanceled()) {
+                    throw CancellationException("Generation canceled by user", ioe)
+                }
+                throw ioe
+            } finally {
+                completionHandle.dispose()
+                activeStreamCall.compareAndSet(call, null)
+            }
+
+            if (call.isCanceled()) {
+                throw CancellationException("Generation canceled by user")
             }
 
             val finalContent = output.toString().trim()

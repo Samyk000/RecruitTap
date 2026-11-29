@@ -22,6 +22,7 @@ import com.example.engine.SummaryProgressUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +51,7 @@ data class MeetingDetailState(
     val summaryProgress: Float = 0f,
     val summaryEtaSeconds: Int? = null,
     val streamingSummaryMarkdown: String = "",
+    val summaryNotice: String? = null,
     val summaryError: String? = null
 )
 
@@ -76,8 +78,10 @@ class MeetingsViewModel(
 
     private val _summarizingMeetingId = MutableStateFlow<Long?>(null)
     private val _summaryProgressUpdate = MutableStateFlow<SummaryProgressUpdate?>(null)
+    private val _summaryNotice = MutableStateFlow<String?>(null)
     private val _summaryError = MutableStateFlow<String?>(null)
     private var summarizingJob: Job? = null
+    private var noticeDismissJob: Job? = null
 
     val meetings: StateFlow<List<MeetingEntity>> = combine(
         repository.meetings,
@@ -118,12 +122,20 @@ class MeetingsViewModel(
         pId to msg
     }
 
+    private data class SummaryUiOverlay(
+        val meetingId: Long?,
+        val progress: SummaryProgressUpdate?,
+        val notice: String?,
+        val error: String?
+    )
+
     private val summaryProgressFlow = combine(
         _summarizingMeetingId,
         _summaryProgressUpdate,
+        _summaryNotice,
         _summaryError
-    ) { sId, update, err ->
-        Triple(sId, update, err)
+    ) { sId, update, notice, err ->
+        SummaryUiOverlay(sId, update, notice, err)
     }
 
     val detailState: StateFlow<MeetingDetailState> = _selectedMeetingId.flatMapLatest { id ->
@@ -145,10 +157,10 @@ class MeetingsViewModel(
                     summary = summary
                 )
             }
-            combine(coreFlow, processingStateFlow, summaryProgressFlow) { base, procPair, sumTriple ->
+            combine(coreFlow, processingStateFlow, summaryProgressFlow) { base, procPair, sumOverlay ->
                 val isProc = procPair.first == id
-                val isSum = sumTriple.first == id
-                val update = if (isSum) sumTriple.second else null
+                val isSum = sumOverlay.meetingId == id
+                val update = if (isSum) sumOverlay.progress else null
                 base.copy(
                     isProcessing = isProc,
                     liveStatusMessage = if (isProc) procPair.second else base.meeting?.processingMessage,
@@ -157,7 +169,8 @@ class MeetingsViewModel(
                     summaryProgress = update?.progress ?: 0f,
                     summaryEtaSeconds = update?.estimatedRemainingSec,
                     streamingSummaryMarkdown = update?.partialMarkdown.orEmpty(),
-                    summaryError = sumTriple.third
+                    summaryNotice = sumOverlay.notice,
+                    summaryError = sumOverlay.error
                 )
             }
         }
@@ -213,6 +226,8 @@ class MeetingsViewModel(
     fun generateSummary(meetingId: Long, templateId: String?) {
         if (_summarizingMeetingId.value != null) return
         _summaryError.value = null
+        _summaryNotice.value = null
+        noticeDismissJob?.cancel()
         _summarizingMeetingId.value = meetingId
         _summaryProgressUpdate.value = SummaryProgressUpdate(
             progress = 0.04f,
@@ -222,25 +237,47 @@ class MeetingsViewModel(
         summarizingJob = viewModelScope.launch {
             try {
                 meetingSummaryEngine.generateSummary(meetingId, templateId) { update ->
-                    _summaryProgressUpdate.value = update
+                    if (_summarizingMeetingId.value == meetingId) {
+                        _summaryProgressUpdate.value = update
+                    }
                 }.onFailure { err ->
-                    _summaryError.value = err.localizedMessage ?: "Failed to generate summary."
+                    if (err !is CancellationException) {
+                        _summaryError.value = err.localizedMessage ?: "Failed to generate summary."
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } finally {
-                _summarizingMeetingId.value = null
-                _summaryProgressUpdate.value = null
+                if (_summarizingMeetingId.value == meetingId) {
+                    _summarizingMeetingId.value = null
+                    _summaryProgressUpdate.value = null
+                }
             }
         }
     }
 
     fun cancelSummarization() {
+        val wasRunning = _summarizingMeetingId.value != null || summarizingJob?.isActive == true
         meetingSummaryEngine.cancelActiveGeneration()
         summarizingJob?.cancel()
         summarizingJob = null
         _summarizingMeetingId.value = null
         _summaryProgressUpdate.value = null
+        _summaryError.value = null
+        if (wasRunning) {
+            showMinimalSummaryNotice("Generation canceled")
+        }
+    }
+
+    private fun showMinimalSummaryNotice(message: String) {
+        noticeDismissJob?.cancel()
+        _summaryNotice.value = message
+        noticeDismissJob = viewModelScope.launch {
+            delay(2_200L)
+            if (_summaryNotice.value == message) {
+                _summaryNotice.value = null
+            }
+        }
     }
 
     fun clearSummaryError() {

@@ -1,6 +1,13 @@
 package com.example.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -93,6 +102,18 @@ fun RecruitTapeShell(
         currentDestination = AppDestination.RECORD
     }
 
+    val haptic = LocalHapticFeedback.current
+    val uiPrefs = RecruitTapeTokens.prefs
+
+    fun selectDestination(dest: AppDestination) {
+        if (currentDestination != dest) {
+            if (uiPrefs.hapticsEnabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            currentDestination = dest
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -103,28 +124,45 @@ fun RecruitTapeShell(
 
         val mainContent: @Composable (Modifier) -> Unit = { contentMod ->
             Box(modifier = contentMod) {
-                when (currentDestination) {
-                    AppDestination.RECORD -> RecordScreen(
-                        viewModel = recorderVm,
-                        onProcessNow = { meetingId ->
-                            meetingsVm.selectMeeting(meetingId)
-                            meetingsVm.processMeeting(meetingId)
-                            currentDestination = AppDestination.MEETINGS
-                        },
-                        onOpenArchive = {
-                            currentDestination = AppDestination.MEETINGS
+                AnimatedContent(
+                    targetState = currentDestination,
+                    transitionSpec = {
+                        if (!uiPrefs.smoothAnimations) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val dir = if (forward) 1 else -1
+                            (slideInHorizontally(tween(180)) { w -> dir * (w / 16) } +
+                                fadeIn(tween(165))) togetherWith
+                                (slideOutHorizontally(tween(140)) { w -> -dir * (w / 18) } +
+                                    fadeOut(tween(125)))
                         }
-                    )
+                    },
+                    label = "rootDestinationTransition"
+                ) { dest ->
+                    when (dest) {
+                        AppDestination.RECORD -> RecordScreen(
+                            viewModel = recorderVm,
+                            onProcessNow = { meetingId ->
+                                meetingsVm.selectMeeting(meetingId)
+                                meetingsVm.processMeeting(meetingId)
+                                currentDestination = AppDestination.MEETINGS
+                            },
+                            onOpenArchive = {
+                                currentDestination = AppDestination.MEETINGS
+                            }
+                        )
 
-                    AppDestination.MEETINGS -> MeetingsScreen(
-                        viewModel = meetingsVm,
-                        isExpandedWidth = isExpanded,
-                        onNavigateToRecord = { currentDestination = AppDestination.RECORD }
-                    )
+                        AppDestination.MEETINGS -> MeetingsScreen(
+                            viewModel = meetingsVm,
+                            isExpandedWidth = isExpanded,
+                            onNavigateToRecord = { currentDestination = AppDestination.RECORD }
+                        )
 
-                    AppDestination.MODELS -> ModelsScreen(
-                        viewModel = modelsVm
-                    )
+                        AppDestination.MODELS -> ModelsScreen(
+                            viewModel = modelsVm
+                        )
+                    }
                 }
             }
         }
@@ -136,14 +174,16 @@ fun RecruitTapeShell(
                     .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
                 NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = MaterialTheme.colorScheme.surface.copy(
+                        alpha = if (uiPrefs.isDarkTheme) 0.92f else 0.96f
+                    ),
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     AppDestination.entries.forEach { dest ->
                         val selected = currentDestination == dest
                         NavigationRailItem(
                             selected = selected,
-                            onClick = { currentDestination = dest },
+                            onClick = { selectDestination(dest) },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -162,7 +202,7 @@ fun RecruitTapeShell(
                         )
                     }
                 }
-                VerticalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                VerticalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.glassBorderTop)
                 mainContent(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
@@ -171,16 +211,18 @@ fun RecruitTapeShell(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
                     Column {
-                        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.glassBorderTop)
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = MaterialTheme.colorScheme.surface.copy(
+                                alpha = if (uiPrefs.isDarkTheme) 0.94f else 0.97f
+                            ),
                             tonalElevation = 0.dp
                         ) {
                             AppDestination.entries.forEach { dest ->
                                 val selected = currentDestination == dest
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { currentDestination = dest },
+                                    onClick = { selectDestination(dest) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,

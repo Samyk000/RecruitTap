@@ -5,11 +5,21 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +49,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Transcribe
 import androidx.compose.material.icons.outlined.Tune
@@ -74,20 +85,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.PlaybackState
 import com.example.audio.formatDurationClock
 import com.example.data.SpeakerEntity
 import com.example.data.SummaryTemplateEntity
 import com.example.data.TranscriptSegmentEntity
+import com.example.ui.components.AmbientStudioBackground
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.InlineStatusBanner
 import com.example.ui.components.MarkdownSummaryView
+import com.example.ui.components.MorphingCopyButton
+import com.example.ui.components.ShimmeringSummaryProgressBar
 import com.example.ui.components.TemplateManagerSheet
 import com.example.ui.components.VadPlaybackTimeline
+import com.example.ui.components.pressScale
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
 import com.example.ui.viewmodel.MeetingDetailState
@@ -322,11 +339,8 @@ fun MeetingDetailScreen(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
+    AmbientStudioBackground(modifier = modifier, intensity = 0.85f) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Editorial Top Bar
         Row(
             modifier = Modifier
@@ -366,9 +380,10 @@ fun MeetingDetailScreen(
         }
         HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
 
+        val isDark = RecruitTapeTokens.prefs.isDarkTheme
         // Compact Audio Player Strip
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.72f else 0.90f),
             modifier = Modifier.fillMaxWidth()
         ) {
             CompactAudioPlayerBar(
@@ -383,7 +398,7 @@ fun MeetingDetailScreen(
 
         // Segmented Switcher: Transcript | Summary
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.72f else 0.90f),
             modifier = Modifier.fillMaxWidth()
         ) {
             SingleChoiceSegmentedButtonRow(
@@ -417,55 +432,75 @@ fun MeetingDetailScreen(
         }
         HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
 
-        when (activeTab) {
-            MeetingDetailTab.TRANSCRIPT -> TranscriptTabContent(
-                detail = detail,
-                playback = playback,
-                onProcess = { viewModel.processMeeting(meeting.id) },
-                onCancelProcess = viewModel::cancelProcessing,
-                onSwitchToSummary = { activeTab = MeetingDetailTab.SUMMARY },
-                onEditSpeaker = { editingSpeaker = it },
-                onReassignSegment = { reassigningSegment = it },
-                onEditSegmentText = { editingSegmentText = it },
-                onSeekPlay = { ms -> viewModel.seekTo(ms, autoPlay = true) }
-            )
-
-            MeetingDetailTab.SUMMARY -> SummaryTabContent(
-                detail = detail,
-                templates = templates,
-                selectedTemplateId = selectedTemplateId,
-                copyFeedback = copyFeedback,
-                onDismissCopyFeedback = { copyFeedback = null },
-                onSelectTemplate = { tplId ->
-                    selectedTemplateId = tplId
-                    viewModel.selectDefaultTemplate(tplId)
-                },
-                onManageTemplates = { showTemplateSheet = true },
-                onGenerateSummary = { viewModel.generateSummary(meeting.id, selectedTemplateId) },
-                onCancelSummary = viewModel::cancelSummarization,
-                onDismissSummaryError = viewModel::clearSummaryError,
-                onGoTranscribeFirst = {
-                    activeTab = MeetingDetailTab.TRANSCRIPT
-                    if (!detail.isProcessing) viewModel.processMeeting(meeting.id)
-                },
-                onCopyNotes = {
-                    val md = detail.summary?.markdownContent ?: return@SummaryTabContent
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("${meeting.title} Summary", md))
-                    copyFeedback = "Copied meeting summary to clipboard."
-                },
-                onShareNotes = {
-                    val exportMd = viewModel.buildExportMarkdown(detail)
-                    if (exportMd.isNotBlank()) {
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "${meeting.title} — Meeting Notes")
-                            putExtra(Intent.EXTRA_TEXT, exportMd)
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share Meeting Notes"))
-                    }
+        val smooth = RecruitTapeTokens.prefs.smoothAnimations
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                if (!smooth) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val slideDir = if (forward) 1 else -1
+                    (slideInHorizontally(tween(180)) { width -> slideDir * (width / 14) } +
+                        fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(tween(140)) { width -> -slideDir * (width / 16) } +
+                            fadeOut(tween(130)))
                 }
-            )
+            },
+            label = "meetingDetailTabTransition",
+            modifier = Modifier.weight(1f)
+        ) { tab ->
+            when (tab) {
+                MeetingDetailTab.TRANSCRIPT -> TranscriptTabContent(
+                    detail = detail,
+                    playback = playback,
+                    onProcess = { viewModel.processMeeting(meeting.id) },
+                    onCancelProcess = viewModel::cancelProcessing,
+                    onSwitchToSummary = { activeTab = MeetingDetailTab.SUMMARY },
+                    onEditSpeaker = { editingSpeaker = it },
+                    onReassignSegment = { reassigningSegment = it },
+                    onEditSegmentText = { editingSegmentText = it },
+                    onSeekPlay = { ms -> viewModel.seekTo(ms, autoPlay = true) }
+                )
+
+                MeetingDetailTab.SUMMARY -> SummaryTabContent(
+                    detail = detail,
+                    templates = templates,
+                    selectedTemplateId = selectedTemplateId,
+                    copyFeedback = copyFeedback,
+                    onDismissCopyFeedback = { copyFeedback = null },
+                    onSelectTemplate = { tplId ->
+                        selectedTemplateId = tplId
+                        viewModel.selectDefaultTemplate(tplId)
+                    },
+                    onManageTemplates = { showTemplateSheet = true },
+                    onGenerateSummary = { viewModel.generateSummary(meeting.id, selectedTemplateId) },
+                    onCancelSummary = viewModel::cancelSummarization,
+                    onDismissSummaryError = viewModel::clearSummaryError,
+                    onGoTranscribeFirst = {
+                        activeTab = MeetingDetailTab.TRANSCRIPT
+                        if (!detail.isProcessing) viewModel.processMeeting(meeting.id)
+                    },
+                    onCopyNotes = {
+                        val md = detail.summary?.markdownContent ?: return@SummaryTabContent
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("${meeting.title} Summary", md))
+                        copyFeedback = "Copied meeting summary to clipboard."
+                    },
+                    onShareNotes = {
+                        val exportMd = viewModel.buildExportMarkdown(detail)
+                        if (exportMd.isNotBlank()) {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "${meeting.title} — Meeting Notes")
+                                putExtra(Intent.EXTRA_TEXT, exportMd)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Meeting Notes"))
+                        }
+                    }
+                )
+            }
+        }
         }
     }
 }
@@ -835,6 +870,45 @@ private fun SummaryTabContent(
             }
         }
 
+        // Minimal, quiet auto-dismissing pill when generation is canceled
+        item {
+            AnimatedVisibility(
+                visible = !detail.summaryNotice.isNullOrBlank(),
+                enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(220)) + shrinkVertically(tween(200))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
+                        modifier = Modifier.testTag("summary_cancel_notice_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = detail.summaryNotice.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Template Picker & Generate Control Card
         item {
             EditorialCard {
@@ -863,18 +937,70 @@ private fun SummaryTabContent(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Spacer(Modifier.height(8.dp))
+                // 3 templates per row, wrapping cleanly onto the next line for 4+ custom templates
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    templates.forEach { tpl ->
-                        FilterChip(
-                            selected = tpl.id == selectedTemplateId,
-                            onClick = { onSelectTemplate(tpl.id) },
-                            label = { Text(tpl.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.testTag("summary_template_chip_${tpl.id}")
-                        )
+                    templates.chunked(3).forEach { rowTemplates ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowTemplates.forEach { tpl ->
+                                val isSelected = tpl.id == selectedTemplateId
+                                val interaction = remember { MutableInteractionSource() }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .pressScale(interaction)
+                                        .testTag("summary_template_chip_${tpl.id}"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) {
+                                        RecruitTapeTokens.colors.studioAccentContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            RecruitTapeTokens.colors.studioAccent
+                                        } else {
+                                            RecruitTapeTokens.colors.hairlineStrong
+                                        }
+                                    ),
+                                    interactionSource = interaction,
+                                    onClick = { onSelectTemplate(tpl.id) }
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = tpl.title,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) {
+                                                RecruitTapeTokens.colors.studioAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onBackground
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(3 - rowTemplates.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
 
@@ -947,15 +1073,10 @@ private fun SummaryTabContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                LinearProgressIndicator(
-                                    progress = { animatedProgress },
-                                    color = RecruitTapeTokens.colors.studioAccent,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    strokeCap = StrokeCap.Round,
+                                ShimmeringSummaryProgressBar(
+                                    progress = animatedProgress,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(4.dp))
                                         .testTag("summary_progress_bar")
                                 )
                                 TextButton(
@@ -974,7 +1095,7 @@ private fun SummaryTabContent(
                             onClick = onGenerateSummary,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = RecruitTapeTokens.colors.studioAccent,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
+                                contentColor = RecruitTapeTokens.colors.onStudioAccent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1043,17 +1164,12 @@ private fun SummaryTabContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = onCopyNotes,
+                        MorphingCopyButton(
+                            onCopy = onCopyNotes,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
                                 .testTag("copy_summary_button")
-                        ) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy Notes")
-                        }
+                        )
                         Button(
                             onClick = onShareNotes,
                             modifier = Modifier

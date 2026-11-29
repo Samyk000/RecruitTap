@@ -1,11 +1,13 @@
 package com.example.audio
 
+import androidx.compose.runtime.Immutable
 import com.example.data.AudioArchiveFormat
 import com.example.data.AudioCaptureMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicReference
 
 enum class RecordingPhase {
     IDLE,
@@ -13,6 +15,14 @@ enum class RecordingPhase {
     PAUSED,
     SAVING
 }
+
+@Immutable
+data class LiveAudioLevel(
+    val amplitude: Float = 0f,
+    val lowBand: Float = 0f,
+    val midBand: Float = 0f,
+    val highBand: Float = 0f
+)
 
 data class LiveTranscriptEntry(
     val id: Long,
@@ -30,6 +40,8 @@ data class RecordingTelemetry(
     val isSpeechDetected: Boolean = false,
     val isClipping: Boolean = false,
     val waveformBars: List<Float> = List(56) { 0.06f },
+    val liveAmplitude: Float = 0f,
+    val radialBands: List<Float> = List(16) { 0.06f },
     val vadSegmentCount: Int = 0,
     val bookmarkCount: Int = 0,
     val sampleRateHz: Int = 48000,
@@ -51,6 +63,19 @@ data class RecordingTelemetry(
 object RecordingStateHolder {
     private val _telemetry = MutableStateFlow(RecordingTelemetry())
     val telemetry: StateFlow<RecordingTelemetry> = _telemetry.asStateFlow()
+
+    // Lock-free 20Hz hot audio meter read strictly inside the Liquid Glass orb's draw/vsync loop (0 recompositions)
+    private val _liveAudioLevel = AtomicReference(LiveAudioLevel())
+
+    fun updateAudioLevel(level: LiveAudioLevel) {
+        _liveAudioLevel.set(level)
+    }
+
+    fun currentAudioLevel(): LiveAudioLevel = _liveAudioLevel.get()
+
+    fun resetAudioLevel() {
+        _liveAudioLevel.set(LiveAudioLevel())
+    }
 
     fun update(transform: (RecordingTelemetry) -> RecordingTelemetry) {
         _telemetry.update(transform)

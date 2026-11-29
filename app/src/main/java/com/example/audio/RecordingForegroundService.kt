@@ -110,6 +110,7 @@ class RecordingForegroundService : Service() {
             }
             ACTION_PAUSE -> {
                 isPaused.set(true)
+                RecordingStateHolder.resetAudioLevel()
                 RecordingStateHolder.update { it.copy(phase = RecordingPhase.PAUSED, isSpeechDetected = false) }
                 updateNotification(paused = true, elapsedMs = currentElapsedMs)
             }
@@ -333,7 +334,7 @@ class RecordingForegroundService : Service() {
             runLiveTranscriptWorker(liveChunkChannel)
         }
 
-        val waveform = ArrayDeque<Float>(56).apply { repeat(56) { addLast(0.06f) } }
+        RecordingStateHolder.resetAudioLevel()
         RecordingStateHolder.update {
             RecordingTelemetry(
                 phase = RecordingPhase.RECORDING,
@@ -347,8 +348,7 @@ class RecordingForegroundService : Service() {
                 captureNotice = initialCaptureNotice,
                 liveTranscriptLines = emptyList(),
                 liveTranscriptStatus = if (liveTranscriptEnabled.get()) "Listening…" else "Live captions paused",
-                linkedJdId = linkedJdId,
-                waveformBars = waveform.toList()
+                linkedJdId = linkedJdId
             )
         }
 
@@ -359,6 +359,14 @@ class RecordingForegroundService : Service() {
 
         // Far-end soft-knee AGC envelope follower for speakerphone clarity
         var agcGain = 1.0f
+        var smoothedAmplitude = 0f
+        var smoothedLowBand = 0f
+        var smoothedMidBand = 0f
+        var smoothedHighBand = 0f
+        var lastEmittedSec = -1L
+        var lastEmittedSpeech = false
+        var lastEmittedVadCount = -1
+        var lastEmittedClipping = false
 
         // Rolling live transcript speech accumulator (16kHz mono)
         val liveSpeechBuf = ShortChunkAccumulator(maxSamples = 16000 * 7)
@@ -500,20 +508,89 @@ class RecordingForegroundService : Service() {
                 }
                 val clipping = maxAbs >= 31_400
 
-                if (waveform.size >= 56) waveform.removeFirst()
-                waveform.addLast(analysis.normalizedLevel)
+                // Fast lock-free 20Hz audio envelope for the Liquid Glass orb (zero Compose recompositions!)
+                val rawAmp = analysis.normalizedLevel.coerceIn(0f, 1f)
+                val ampAlpha = if (rawAmp > smoothedAmplitude) 0.56f else 0.22f
+                smoothedAmplitude += (rawAmp - smoothedAmplitude) * ampAlpha
 
-                RecordingStateHolder.update { state ->
-                    state.copy(
-                        elapsedMs = elapsedMs,
-                        speechMs = speechAccumMs,
-                        currentRmsDb = analysis.rmsDb,
-                        peakRmsDb = maxOf(state.peakRmsDb, analysis.rmsDb),
-                        isSpeechDetected = analysis.isSpeech,
-                        isClipping = clipping,
-                        waveformBars = waveform.toList(),
-                        vadSegmentCount = analysis.segmentCount
+                // Lightweight 3-zone temporal/energy split with zero allocations
+                val third = (readCount / 3).coerceAtLeast(1)
+                var sumSq0 = 0.0
+                var sumSq1 = 0.0
+                var sumSq2 = 0.0
+                var count0 = 0
+                var count1 = 0
+                var count2 = 0
+                var diffEnergy = 0.0
+                var prevSample = 0.0
+                var idx = 0
+                while (idx < readCount) {
+                    val s = activeOutputBuffer[idx].toDouble() / 32768.0
+                    val sq = s * s
+                    when {
+                        idx < third -> {
+                            sumSq0 += sq
+                            count0++
+                        }
+                        idx < third * 2 -> {
+                            sumSq1 += sq
+                            count1++
+                        }
+                        else -> {
+                            sumSq2 += sq
+                            count2++
+                        }
+                    }
+                    val d = s - prevSample
+                    diffEnergy += d * d
+                    prevSample = s
+                    idx += 3
+                }
+                val rawLow = if (count0 > 0) (sqrt(sumSq0 / count0).toFloat() * 5.0f).coerceIn(0f, 1f) else rawAmp
+                val rawMid = if (count1 > 0) (sqrt(sumSq1 / count1).toFloat() * 5.2f).coerceIn(0f, 1f) else rawAmp
+                val rawHigh = if (count2 > 0) {
+                    val highEstimate = sqrt(diffEnergy / (count0 + count1 + count2).coerceAtLeast(1)).toFloat() * 4.8f
+                    ((sqrt(sumSq2 / count2).toFloat() * 3.0f) + highEstimate * 0.65f).coerceIn(0f, 1f)
+                } else {
+                    rawAmp
+                }
+                smoothedLowBand += (rawLow - smoothedLowBand) * (if (rawLow > smoothedLowBand) 0.55f else 0.24f)
+                smoothedMidBand += (rawMid - smoothedMidBand) * (if (rawMid > smoothedMidBand) 0.55f else 0.24f)
+                smoothedHighBand += (rawHigh - smoothedHighBand) * (if (rawHigh > smoothedHighBand) 0.58f else 0.24f)
+
+                RecordingStateHolder.updateAudioLevel(
+                    LiveAudioLevel(
+                        amplitude = smoothedAmplitude,
+                        lowBand = smoothedLowBand,
+                        midBand = smoothedMidBand,
+                        highBand = smoothedHighBand
                     )
+                )
+
+                // Throttle main UI StateFlow updates to ~1 Hz (on second tick) or immediate discrete transitions
+                val elapsedSec = elapsedMs / 1000L
+                val shouldEmitUiState = elapsedSec != lastEmittedSec ||
+                    analysis.isSpeech != lastEmittedSpeech ||
+                    analysis.segmentCount != lastEmittedVadCount ||
+                    clipping != lastEmittedClipping
+
+                if (shouldEmitUiState) {
+                    lastEmittedSec = elapsedSec
+                    lastEmittedSpeech = analysis.isSpeech
+                    lastEmittedVadCount = analysis.segmentCount
+                    lastEmittedClipping = clipping
+                    RecordingStateHolder.update { state ->
+                        state.copy(
+                            elapsedMs = elapsedMs,
+                            speechMs = speechAccumMs,
+                            currentRmsDb = analysis.rmsDb,
+                            peakRmsDb = maxOf(state.peakRmsDb, analysis.rmsDb),
+                            isSpeechDetected = analysis.isSpeech,
+                            isClipping = clipping,
+                            liveAmplitude = smoothedAmplitude,
+                            vadSegmentCount = analysis.segmentCount
+                        )
+                    }
                 }
 
                 if (elapsedMs - lastNotifUpdateMs >= 1000L) {
@@ -580,6 +657,7 @@ class RecordingForegroundService : Service() {
                 null
             }
 
+            RecordingStateHolder.resetAudioLevel()
             RecordingStateHolder.update {
                 RecordingTelemetry(
                     phase = RecordingPhase.IDLE,
