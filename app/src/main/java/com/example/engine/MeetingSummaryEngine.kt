@@ -1,15 +1,20 @@
 package com.example.engine
 
+import android.app.ActivityManager
+import android.content.Context
 import android.util.Log
 import com.example.audio.formatDurationClock
 import com.example.data.InferenceEngineMode
+import com.example.data.LocalModelEntity
 import com.example.data.MeetingSummaryEntity
+import com.example.data.ModelSpeedCalibration
 import com.example.data.RecruitTapeRepository
 import com.example.data.SettingsRepository
 import com.example.data.SpeakerEntity
 import com.example.data.SummaryTemplateEntity
 import com.example.data.SummaryTemplateSeeder
 import com.example.data.TranscriptSegmentEntity
+import com.example.data.VadSegmentEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -19,32 +24,40 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
-import kotlin.math.roundToInt
 
 private const val TAG = "MeetingSummaryEngine"
 
-data class SummaryProgressUpdate(
-    val progress: Float,
-    val phaseLabel: String,
-    val estimatedRemainingSec: Int?,
-    val partialMarkdown: String = ""
-)
+enum class SummaryStage {
+    LOADING_MODEL,
+    READING_TRANSCRIPT,
+    ANALYZING_CHUNK,
+    WRITING_SUMMARY,
+    COMPLETE
+}
 
 /**
- * Fast, streaming Meetily-style template-driven meeting summarization engine.
- *
- * Performance techniques:
- * 1. Compact speaker-merged transcript formatting (drops repetitive timestamps, saves ~35% tokens).
- * 2. Native GGUF instruct chat templates + tuned llama.cpp params (flashAttention, batchSize=512,
- *    low temp=0.2, bounded maxTokens) so 2B–4B local models finish cleanly without rambling.
- * 3. Warm RAM model caching: keeps loaded GGUF models resident across regenerations/consecutive calls.
- * 4. Larger single-pass context budget (10K chars local / 32K chars cloud) to avoid unnecessary
- *    multi-pass chunking on normal 15–35 minute meetings.
- * 5. Real token streaming (local LlamaBridge + Cloud SSE) with throughput-calibrated progress & ETA.
+ * Unified, time-synced progress telemetry spanning the entire Meetily-inspired summary pipeline:
+ *  - Stage 1 (LOADING_MODEL): 0% -> 12% only on cold RAM load (skipped instantly when warm).
+ *  - Stage 2 (READING_TRANSCRIPT / ANALYZING_CHUNK): Smoothly fills its calibrated slice of the
+ *    bar based on exact prompt token count divided by the device's self-calibrated prefill speed.
+ *  - Stage 3 (WRITING_SUMMARY): Seamlessly continues from the exact prefill endpoint to 100%,
+ *    driven by live generated tokens and observed tok/s.
+ *  - Bar fill, percentage, and remaining seconds ALWAYS stay tightly synchronized from a single
+ *    unified timeline, and the finished Markdown summary is revealed cleanly all at once.
  */
+data class SummaryProgressUpdate(
+    val stage: SummaryStage,
+    val phaseLabel: String,
+    val elapsedSec: Int,
+    val progress: Float,
+    val estimatedRemainingSec: Int?
+)
+
 class MeetingSummaryEngine(
+    private val context: Context,
     private val repository: RecruitTapeRepository,
     private val settingsRepository: SettingsRepository,
     private val localBridge: LocalInferenceBridge,
@@ -52,44 +65,62 @@ class MeetingSummaryEngine(
 ) {
     private val cancelRequested = AtomicBoolean(false)
 
+    private data class ContextBudget(
+        val modelBucket: String,
+        val maxContextLength: Int,
+        val maxSinglePassChars: Int,
+        val chunkSizeChars: Int,
+        val singlePassMaxTokens: Int,
+        val synthesisMaxTokens: Int,
+        val estimatedColdLoadSec: Float
+    )
+
+    private data class PassResult(
+        val text: String,
+        val observedPrefillTokPerSec: Float?,
+        val observedDecodeCharsPerSec: Float?
+    )
+
     fun cancelActiveGeneration() {
         cancelRequested.set(true)
         localBridge.cancelLlamaGeneration()
         byoApiClient.cancelActiveCall()
     }
 
-    private class MonotonicProgressTracker(
+    private class UnifiedProgressTracker(
+        private val sessionStartMs: Long,
         private val onProgress: (SummaryProgressUpdate) -> Unit
     ) {
-        private var highestProgress = 0.04f
-        private var lastMarkdown = ""
+        @Volatile
+        var currentProgress: Float = 0.01f
+            private set
+
+        fun elapsedSeconds(): Int =
+            ((System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L) / 1000L).toInt()
 
         @Synchronized
         fun emit(
-            progress: Float,
+            stage: SummaryStage,
             phaseLabel: String,
-            estimatedRemainingSec: Int?,
-            partialMarkdown: String? = null
+            targetProgress: Float,
+            estimatedRemainingSec: Int?
         ) {
-            val clamped = progress.coerceIn(0.04f, 1.0f)
-            if (clamped > highestProgress) {
-                highestProgress = clamped
+            val clamped = if (stage == SummaryStage.COMPLETE) {
+                1.0f
+            } else {
+                maxOf(currentProgress, targetProgress.coerceIn(0.01f, 0.99f))
             }
-            if (partialMarkdown != null && partialMarkdown.length >= lastMarkdown.length) {
-                lastMarkdown = partialMarkdown
-            }
+            currentProgress = clamped
             onProgress(
                 SummaryProgressUpdate(
-                    progress = highestProgress,
+                    stage = stage,
                     phaseLabel = phaseLabel,
-                    estimatedRemainingSec = estimatedRemainingSec,
-                    partialMarkdown = lastMarkdown
+                    elapsedSec = elapsedSeconds(),
+                    progress = clamped,
+                    estimatedRemainingSec = estimatedRemainingSec?.coerceAtLeast(if (stage == SummaryStage.COMPLETE) 0 else 1)
                 )
             )
         }
-
-        @Synchronized
-        fun currentProgress(): Float = highestProgress
     }
 
     suspend fun generateSummary(
@@ -98,13 +129,17 @@ class MeetingSummaryEngine(
         onProgress: (SummaryProgressUpdate) -> Unit = {}
     ): Result<MeetingSummaryEntity> = withContext(Dispatchers.IO) {
         cancelRequested.set(false)
-        val tracker = MonotonicProgressTracker(onProgress)
+        val sessionStartMs = System.currentTimeMillis()
+        val tracker = UnifiedProgressTracker(sessionStartMs, onProgress)
+
         try {
             tracker.emit(
-                progress = 0.04f,
+                stage = SummaryStage.LOADING_MODEL,
                 phaseLabel = "Preparing transcript…",
+                targetProgress = 0.02f,
                 estimatedRemainingSec = null
             )
+
             val meeting = repository.getMeetingById(meetingId)
                 ?: return@withContext Result.failure(IllegalArgumentException("Meeting not found."))
             val transcript = repository.getTranscript(meetingId)
@@ -114,75 +149,120 @@ class MeetingSummaryEngine(
                 )
             }
             val speakers = repository.getSpeakers(meetingId)
+            val vadSegments = repository.getVadSegments(meetingId)
             val settings = settingsRepository.getCurrentSettings()
 
             val targetTemplateId = templateId?.takeIf { it.isNotBlank() }
                 ?: settings.defaultSummaryTemplateId
-            val template = repository.getTemplateById(targetTemplateId)
-                ?: SummaryTemplateSeeder.builtInTemplates().first()
+            val isSmartAuto = targetTemplateId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID
+            val template: SummaryTemplateEntity? = if (isSmartAuto) {
+                null
+            } else {
+                repository.getTemplateById(targetTemplateId)
+            }
+            val effectiveTemplateId = template?.id ?: SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID
+            val effectiveTemplateTitle = template?.title ?: SummaryTemplateSeeder.AUTO_SMART_TITLE
 
             val formattedTranscript = formatCompactSpeakerTranscript(transcript, speakers)
+            val bookmarksBlock = buildBookmarksContextBlock(vadSegments, transcript, speakers)
+            val speakerRoster = buildSpeakerRosterLine(speakers)
+            val durationLabel = formatDurationClock(meeting.durationMs)
             val useLocal = settings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE
-            val modelLabel: String
-            val byoKey: String
 
-            // Baseline initial ETA before real token throughput is observed
-            val maxSinglePassChars = if (useLocal) 10_000 else 32_000
-            val chunkSizeChars = if (useLocal) 7_500 else 24_000
-            val needsChunking = formattedTranscript.length > maxSinglePassChars
+            val llmModel = if (useLocal) {
+                repository.resolveLocalLlmModel(settings.selectedLocalLlmModelId)
+                    ?: throw IllegalStateException(
+                        "No local LLM is downloaded. Open Settings → Local Models to download Gemma 2, Llama 3.2, or Qwen, or switch Meeting Summary to Cloud BYO."
+                    )
+            } else {
+                null
+            }
+
+            val budget = resolveContextBudget(useLocal = useLocal, localModel = llmModel)
+            val calibration = settingsRepository.getModelSpeedCalibration(budget.modelBucket)
+
+            val systemPrompt = buildSummarySystemPrompt(template, hasBookmarks = bookmarksBlock.isNotBlank())
+            val needsChunking = formattedTranscript.length > budget.maxSinglePassChars
             val chunks = if (needsChunking) {
-                splitTranscriptChunks(formattedTranscript, chunkSizeChars)
+                splitTranscriptBoundarySafe(formattedTranscript, budget.chunkSizeChars)
             } else {
                 emptyList()
             }
 
+            // Right-size the llama.cpp context window to the actual meeting length so short calls
+            // don't waste RAM/prefill time on an oversized 4K–6K KV cache.
+            val singlePassPromptPreviewChars = systemPrompt.length + formattedTranscript.length + bookmarksBlock.length + 280
+            val requiredTokens = if (!needsChunking) {
+                (singlePassPromptPreviewChars / 3.4f).toInt() + budget.singlePassMaxTokens + 256
+            } else {
+                ((budget.chunkSizeChars + 900) / 3.4f).toInt() + budget.synthesisMaxTokens + 256
+            }
+            val rightSizedContext = when {
+                requiredTokens <= 1900 -> 2048
+                requiredTokens <= 2900 -> 3072
+                requiredTokens <= 3900 -> 4096
+                else -> budget.maxContextLength
+            }.coerceAtMost(budget.maxContextLength)
+
+            val modelLabel: String
+            val byoKey: String
+            val postLoadProgressStart: Float
+
+            // Pre-compute overall run time estimate for synchronized initial countdown
+            val estimatedWorkSecAfterLoad = estimateTotalWorkSeconds(
+                needsChunking = needsChunking,
+                promptChars = singlePassPromptPreviewChars,
+                chunks = chunks,
+                template = template,
+                transcriptChars = formattedTranscript.length,
+                calibration = calibration
+            )
+
             if (useLocal) {
-                val llmModel = repository.resolveLocalLlmModel(settings.selectedLocalLlmModelId)
-                    ?: throw IllegalStateException(
-                        "No local LLM is downloaded. Open Settings → Local Models to download Gemma 2, Llama 3.2, or Qwen, or switch Meeting Summary to Cloud BYO."
-                    )
-                val path = llmModel.localFilePath
-                    ?: throw IllegalStateException("Selected LLM (${llmModel.name}) has no local file path.")
-                val alreadyWarm = localBridge.isLlamaModelWarm(path)
+                val model = llmModel!!
+                val path = model.localFilePath
+                    ?: throw IllegalStateException("Selected LLM (${model.name}) has no local file path.")
+                val alreadyWarm = localBridge.isLlamaModelWarm(path, rightSizedContext)
                 if (!alreadyWarm) {
-                    val totalInitialEta = estimateInitialSeconds(
-                        useLocal = true,
-                        alreadyWarm = false,
-                        transcriptChars = formattedTranscript.length,
-                        chunkCount = chunks.size
-                    )
-                    val loadPhaseLabel = "Loading ${llmModel.name} into RAM…"
+                    val loadSliceEnd = 0.12f
+                    val estLoadSec = budget.estimatedColdLoadSec
+                    val loadStartMs = System.currentTimeMillis()
+                    val loadPhaseLabel = "Loading ${model.name}…"
                     tracker.emit(
-                        progress = 0.06f,
+                        stage = SummaryStage.LOADING_MODEL,
                         phaseLabel = loadPhaseLabel,
-                        estimatedRemainingSec = totalInitialEta
+                        targetProgress = 0.03f,
+                        estimatedRemainingSec = ceil(estLoadSec + estimatedWorkSecAfterLoad).toInt()
                     )
                     coroutineScope {
-                        val loadStartMs = System.currentTimeMillis()
-                        val loadHeartbeat = launch {
+                        val loadTicker = launch {
                             while (isActive && !cancelRequested.get()) {
-                                delay(250L)
-                                val elapsedSec = (System.currentTimeMillis() - loadStartMs) / 1000f
-                                // Smooth asymptotic glide from 6% -> 16% during model weights mapping
-                                val loadFraction = 1f - exp(-elapsedSec / 3.6f)
-                                val p = 0.06f + 0.10f * loadFraction
-                                val remaining = (totalInitialEta - elapsedSec.roundToInt()).coerceAtLeast(3)
+                                delay(120L)
+                                val loadElapsed = (System.currentTimeMillis() - loadStartMs) / 1000f
+                                val rawRatio = loadElapsed / estLoadSec.coerceAtLeast(1.2f)
+                                val smoothRatio = (1f - exp(-rawRatio * 1.35f)).coerceIn(0.02f, 0.96f)
+                                val p = 0.03f + smoothRatio * (loadSliceEnd - 0.03f)
+                                val remLoad = (estLoadSec - loadElapsed).coerceAtLeast(1f)
                                 tracker.emit(
-                                    progress = p.coerceAtMost(0.16f),
+                                    stage = SummaryStage.LOADING_MODEL,
                                     phaseLabel = loadPhaseLabel,
-                                    estimatedRemainingSec = remaining
+                                    targetProgress = p,
+                                    estimatedRemainingSec = ceil(remLoad + estimatedWorkSecAfterLoad).toInt()
                                 )
                             }
                         }
                         try {
-                            localBridge.loadLlamaModel(path).getOrThrow()
+                            localBridge.loadLlamaModel(path, rightSizedContext).getOrThrow()
                         } finally {
-                            loadHeartbeat.cancel()
+                            loadTicker.cancel()
                         }
                     }
-                    repository.markModelLoaded(llmModel)
+                    repository.markModelLoaded(model)
+                    postLoadProgressStart = loadSliceEnd
+                } else {
+                    postLoadProgressStart = 0.04f
                 }
-                modelLabel = llmModel.name
+                modelLabel = model.name
                 byoKey = ""
             } else {
                 byoKey = settingsRepository.getDecryptedByoApiKey()
@@ -195,106 +275,160 @@ class MeetingSummaryEngine(
                     )
                 }
                 modelLabel = "Cloud · ${settings.byoModelId}"
+                postLoadProgressStart = 0.04f
             }
 
-            val systemPrompt = buildSummarySystemPrompt(template)
-            val finalMarkdown = if (!needsChunking) {
-                val expectedChars = estimateTargetSummaryChars(formattedTranscript.length, template)
-                val baselineCharsPerSec = if (useLocal) 44f else 170f
-                val startRange = maxOf(0.16f, tracker.currentProgress())
-                val endRange = 0.96f
-                val userPrompt = buildSinglePassUserPrompt(meeting.title, template, formattedTranscript)
+            val observedPrefillSamples = mutableListOf<Float>()
+            val observedDecodeSamples = mutableListOf<Float>()
 
-                streamWithProgress(
+            val finalMarkdown = if (!needsChunking) {
+                val targetChars = estimateTargetSummaryChars(formattedTranscript.length, template).toFloat()
+                val userPrompt = buildSinglePassUserPrompt(
+                    meetingTitle = meeting.title,
+                    durationLabel = durationLabel,
+                    speakerRoster = speakerRoster,
+                    bookmarksBlock = bookmarksBlock,
+                    template = template,
+                    formattedTranscript = formattedTranscript
+                )
+                val promptTokens = ((systemPrompt.length + userPrompt.length) / 3.8f).coerceAtLeast(64f)
+                val estPrefillSec = (promptTokens / calibration.prefillTokensPerSec).coerceAtLeast(0.6f)
+                val estDecodeSec = (targetChars / calibration.decodeCharsPerSec).coerceAtLeast(1.2f)
+                val prefillWeight = (estPrefillSec / (estPrefillSec + estDecodeSec)).coerceIn(0.24f, 0.56f)
+                val readEndProgress = postLoadProgressStart + (0.98f - postLoadProgressStart) * prefillWeight
+
+                val passResult = runTimedPass(
                     useLocal = useLocal,
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
-                    maxTokens = if (useLocal) 680 else 960,
+                    maxTokens = budget.singlePassMaxTokens,
+                    contextLength = rightSizedContext,
                     byoBaseUrl = settings.byoBaseUrl,
                     byoModelId = settings.byoModelId,
                     byoApiKey = byoKey,
-                    prefillPhaseLabel = "Reading conversation with $modelLabel…",
-                    generatingPhaseLabel = "Writing structured notes…",
-                    startProgress = startRange,
-                    endProgress = endRange,
-                    expectedChars = expectedChars,
-                    baselineCharsPerSec = baselineCharsPerSec,
-                    emitPartialPreview = true,
+                    readStage = SummaryStage.READING_TRANSCRIPT,
+                    readLabel = "Reading transcript…",
+                    writeStage = SummaryStage.WRITING_SUMMARY,
+                    writeLabel = "Writing summary…",
+                    passStartProgress = postLoadProgressStart,
+                    readEndProgress = readEndProgress,
+                    passEndProgress = 0.988f,
+                    expectedOutputChars = targetChars,
+                    remainingWorkAfterPassSec = 0f,
+                    calibration = calibration,
                     tracker = tracker
                 )
+                passResult.observedPrefillTokPerSec?.let { observedPrefillSamples.add(it) }
+                passResult.observedDecodeCharsPerSec?.let { observedDecodeSamples.add(it) }
+                passResult.text
             } else {
-                // Multi-pass Map-Reduce for very long 45–90 minute calls
-                val totalSteps = chunks.size + 1
-                val baseStart = maxOf(0.16f, tracker.currentProgress())
-                val stepSpan = (0.96f - baseStart) / totalSteps
+                // Meetily-inspired gap-free Map-Reduce for long 30–90+ minute recordings
+                val mapStart = postLoadProgressStart
+                val mapEnd = 0.72f
+                val slicePerChunk = (mapEnd - mapStart) / chunks.size.coerceAtLeast(1)
+                val perChunkTargetChars = 540f
+                val synthTargetChars = estimateTargetSummaryChars(formattedTranscript.length, template).toFloat()
                 val partialNotes = mutableListOf<String>()
-                val baselineCharsPerSec = if (useLocal) 44f else 170f
+
+                val estSynthSec = ((chunks.size * perChunkTargetChars + 900f) / 3.8f) / calibration.prefillTokensPerSec +
+                    (synthTargetChars / calibration.decodeCharsPerSec)
 
                 chunks.forEachIndexed { idx, chunkText ->
-                    val stepStart = baseStart + idx * stepSpan
-                    val stepEnd = stepStart + stepSpan
                     val chunkSystem = """
-                        Extract every concrete detail, question asked, clarification or answer given, skill, tool, and constraint from this meeting excerpt.
-                        Stay strictly faithful to what was spoken. Output concise Markdown bullets only.
+                        Extract key discussion points by speaker, questions asked by the team, and answers given (especially by the Hiring Manager, who answers questions), plus decisions and action items.
+                        Keep speaker names and inline [MM:SS] timestamps. Stay strictly faithful to what was spoken. Output concise Markdown bullets only.
                     """.trimIndent()
-                    val chunkUser = "Meeting: ${meeting.title} (Part ${idx + 1}/${chunks.size})\n\n$chunkText"
-                    val partLabel = "Condensing part ${idx + 1} of ${chunks.size}…"
+                    val chunkUser = "Recording: ${meeting.title} ($durationLabel · Part ${idx + 1}/${chunks.size})\n$speakerRoster\n\n$chunkText"
 
-                    val condensed = streamWithProgress(
+                    val chunkStartP = mapStart + idx * slicePerChunk
+                    val chunkEndP = mapStart + (idx + 1) * slicePerChunk
+                    val chunkReadEndP = chunkStartP + slicePerChunk * 0.48f
+
+                    val remainingChunksAfter = (chunks.size - 1 - idx).coerceAtLeast(0)
+                    val estOneChunkSec = ((chunkText.length + 350) / 3.8f) / calibration.prefillTokensPerSec +
+                        (perChunkTargetChars / calibration.decodeCharsPerSec)
+                    val trailingSec = remainingChunksAfter * estOneChunkSec + estSynthSec
+
+                    val chunkRes = runTimedPass(
                         useLocal = useLocal,
                         systemPrompt = chunkSystem,
                         userPrompt = chunkUser,
-                        maxTokens = 360,
+                        maxTokens = 340,
+                        contextLength = rightSizedContext,
                         byoBaseUrl = settings.byoBaseUrl,
                         byoModelId = settings.byoModelId,
                         byoApiKey = byoKey,
-                        prefillPhaseLabel = "Reading part ${idx + 1} of ${chunks.size}…",
-                        generatingPhaseLabel = partLabel,
-                        startProgress = stepStart,
-                        endProgress = stepEnd,
-                        expectedChars = 650,
-                        baselineCharsPerSec = baselineCharsPerSec,
-                        extraRemainingChars = (chunks.size - 1 - idx) * 650 + 1300,
-                        emitPartialPreview = false,
+                        readStage = SummaryStage.READING_TRANSCRIPT,
+                        readLabel = "Reading part ${idx + 1} of ${chunks.size}…",
+                        writeStage = SummaryStage.ANALYZING_CHUNK,
+                        writeLabel = "Extracting part ${idx + 1} of ${chunks.size}…",
+                        passStartProgress = chunkStartP,
+                        readEndProgress = chunkReadEndP,
+                        passEndProgress = chunkEndP,
+                        expectedOutputChars = perChunkTargetChars,
+                        remainingWorkAfterPassSec = trailingSec,
+                        calibration = calibration,
                         tracker = tracker
                     )
-                    partialNotes.add("### Part ${idx + 1}\n$condensed")
+                    chunkRes.observedPrefillTokPerSec?.let { observedPrefillSamples.add(it) }
+                    chunkRes.observedDecodeCharsPerSec?.let { observedDecodeSamples.add(it) }
+                    partialNotes.add("### Part ${idx + 1}\n${sanitizeMarkdownOutput(chunkRes.text)}")
                 }
 
-                val synthStart = maxOf(baseStart + chunks.size * stepSpan, tracker.currentProgress())
                 val combinedNotes = partialNotes.joinToString("\n\n")
-                val synthesisPrompt = buildSynthesisUserPrompt(meeting.title, template, combinedNotes)
+                val synthesisPrompt = buildSynthesisUserPrompt(
+                    meetingTitle = meeting.title,
+                    durationLabel = durationLabel,
+                    speakerRoster = speakerRoster,
+                    bookmarksBlock = bookmarksBlock,
+                    template = template,
+                    combinedNotes = combinedNotes
+                )
 
-                streamWithProgress(
+                val synthRes = runTimedPass(
                     useLocal = useLocal,
                     systemPrompt = systemPrompt,
                     userPrompt = synthesisPrompt,
-                    maxTokens = if (useLocal) 720 else 1024,
+                    maxTokens = budget.synthesisMaxTokens,
+                    contextLength = rightSizedContext,
                     byoBaseUrl = settings.byoBaseUrl,
                     byoModelId = settings.byoModelId,
                     byoApiKey = byoKey,
-                    prefillPhaseLabel = "Synthesizing meeting sections…",
-                    generatingPhaseLabel = "Assembling final sections…",
-                    startProgress = synthStart,
-                    endProgress = 0.96f,
-                    expectedChars = 1350,
-                    baselineCharsPerSec = baselineCharsPerSec,
-                    emitPartialPreview = true,
+                    readStage = SummaryStage.ANALYZING_CHUNK,
+                    readLabel = "Combining all ${chunks.size} parts…",
+                    writeStage = SummaryStage.WRITING_SUMMARY,
+                    writeLabel = "Writing final summary…",
+                    passStartProgress = mapEnd,
+                    readEndProgress = 0.80f,
+                    passEndProgress = 0.988f,
+                    expectedOutputChars = synthTargetChars,
+                    remainingWorkAfterPassSec = 0f,
+                    calibration = calibration,
                     tracker = tracker
                 )
+                synthRes.observedPrefillTokPerSec?.let { observedPrefillSamples.add(it) }
+                synthRes.observedDecodeCharsPerSec?.let { observedDecodeSamples.add(it) }
+                synthRes.text
             }
-
-            tracker.emit(
-                progress = 0.98f,
-                phaseLabel = "Finalizing notes…",
-                estimatedRemainingSec = 1,
-                partialMarkdown = sanitizeMarkdownOutput(finalMarkdown)
-            )
 
             if (cancelRequested.get()) {
                 throw CancellationException("Summary generation canceled by user")
             }
             ensureActive()
+
+            // Persist real measured hardware speed so future Reading Transcript & ETA predictions
+            // automatically tighten to this exact phone & model.
+            val avgPrefill = observedPrefillSamples.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+            val avgDecode = observedDecodeSamples.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+            if (avgPrefill != null || avgDecode != null) {
+                runCatching {
+                    settingsRepository.recordModelSpeedSample(
+                        modelBucket = budget.modelBucket,
+                        observedPrefillTokensPerSec = avgPrefill,
+                        observedDecodeCharsPerSec = avgDecode
+                    )
+                }
+            }
 
             val cleanedMarkdown = sanitizeMarkdownOutput(finalMarkdown)
             if (cleanedMarkdown.isBlank()) {
@@ -305,19 +439,19 @@ class MeetingSummaryEngine(
             val entity = MeetingSummaryEntity(
                 id = existing?.id ?: 0L,
                 meetingId = meetingId,
-                templateId = template.id,
-                templateTitle = template.title,
+                templateId = effectiveTemplateId,
+                templateTitle = effectiveTemplateTitle,
                 markdownContent = cleanedMarkdown,
                 modelUsed = modelLabel,
                 updatedAt = System.currentTimeMillis()
             )
             repository.saveSummary(entity)
-            settingsRepository.setDefaultSummaryTemplateId(template.id)
+            settingsRepository.setDefaultSummaryTemplateId(effectiveTemplateId)
             tracker.emit(
-                progress = 1.0f,
+                stage = SummaryStage.COMPLETE,
                 phaseLabel = "Summary ready",
-                estimatedRemainingSec = 0,
-                partialMarkdown = cleanedMarkdown
+                targetProgress = 1.0f,
+                estimatedRemainingSec = 0
             )
             Result.success(entity)
         } catch (ce: CancellationException) {
@@ -333,151 +467,168 @@ class MeetingSummaryEngine(
         }
     }
 
-    private suspend fun streamWithProgress(
+    /**
+     * Executes one prompt pass (prefill + token decode) with a continuously fluid, non-stalling
+     * progress timeline:
+     *  - A unified 120ms ticker runs across BOTH reading and writing so the bar, %, and countdown
+     *    timer NEVER freeze even during long prompt prefills or slower local 4B decode bursts.
+     *  - Live token deltas smoothly re-anchor progress & speed telemetry without abrupt leaps or
+     *    stalling at a ceiling before completion.
+     */
+    private suspend fun runTimedPass(
         useLocal: Boolean,
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int,
+        contextLength: Int,
         byoBaseUrl: String,
         byoModelId: String,
         byoApiKey: String,
-        prefillPhaseLabel: String,
-        generatingPhaseLabel: String,
-        startProgress: Float,
-        endProgress: Float,
-        expectedChars: Int,
-        baselineCharsPerSec: Float,
-        extraRemainingChars: Int = 0,
-        emitPartialPreview: Boolean,
-        tracker: MonotonicProgressTracker
-    ): String = coroutineScope {
+        readStage: SummaryStage,
+        readLabel: String,
+        writeStage: SummaryStage,
+        writeLabel: String,
+        passStartProgress: Float,
+        readEndProgress: Float,
+        passEndProgress: Float,
+        expectedOutputChars: Float,
+        remainingWorkAfterPassSec: Float,
+        calibration: ModelSpeedCalibration,
+        tracker: UnifiedProgressTracker
+    ): PassResult = coroutineScope {
+        val passStartMs = System.currentTimeMillis()
+        val promptTokens = ((systemPrompt.length + userPrompt.length) / 3.8f).coerceAtLeast(48f)
+        val estPrefillSec = (promptTokens / calibration.prefillTokensPerSec).coerceAtLeast(0.6f)
+        val initialDecodeSec = (expectedOutputChars / calibration.decodeCharsPerSec).coerceAtLeast(1.4f)
+
         val acc = StringBuilder()
         val stateLock = Any()
-
-        val stepStartMs = System.currentTimeMillis()
-        val span = (endProgress - startProgress).coerceAtLeast(0.05f)
-        // Reserve ~22% of this step's span for prompt prefill / cloud time-to-first-token
-        val prefillCeiling = startProgress + span * 0.22f
-        val estimatedPrefillSec = if (useLocal) {
-            (userPrompt.length / 700f).coerceIn(2.5f, 16f)
-        } else {
-            (1.6f + userPrompt.length / 18_000f).coerceIn(1.8f, 6f)
-        }
-        val initialGenSec = ceil((expectedChars + extraRemainingChars) / baselineCharsPerSec)
-        val initialStepTotalSec = (estimatedPrefillSec + initialGenSec).roundToInt().coerceAtLeast(3)
-
         var firstTokenAtMs = 0L
-        var lastTokenAtMs = 0L
-        var genStartProgress = prefillCeiling
-        var smoothedRate = baselineCharsPerSec
-        var lastCalibratedEtaSec = initialGenSec
-        var lastCalibratedAtMs = stepStartMs
-        var lastPreviewAtMs = 0L
+        var writeStartProgress = readEndProgress
+        var observedPrefillRate: Float? = null
+        var smoothedDecodeRate = calibration.decodeCharsPerSec
+        var adaptiveExpectedChars = expectedOutputChars.coerceAtLeast(280f)
+        var lastTokenAnchorProgress = passStartProgress
+        var smoothedEtaSec = estPrefillSec + initialDecodeSec + remainingWorkAfterPassSec
 
+        // Emit immediate start of Reading Transcript stage
         tracker.emit(
-            progress = startProgress,
-            phaseLabel = prefillPhaseLabel,
-            estimatedRemainingSec = initialStepTotalSec
+            stage = readStage,
+            phaseLabel = readLabel,
+            targetProgress = passStartProgress,
+            estimatedRemainingSec = ceil(smoothedEtaSec).toInt()
         )
 
-        // 250ms monotonic progress & 1s ticking ETA heartbeat — prevents ANY perceived freeze
-        val heartbeatJob = launch {
-            while (isActive && !cancelRequested.get()) {
-                delay(250L)
-                val now = System.currentTimeMillis()
-                synchronized(stateLock) {
-                    if (firstTokenAtMs == 0L) {
-                        // Phase A: Smooth asymptotic glide while evaluating prompt / waiting for first token
-                        val elapsedSec = (now - stepStartMs) / 1000f
-                        val prefillFraction = 1f - exp(-elapsedSec / estimatedPrefillSec)
-                        val mapped = startProgress + (prefillCeiling - startProgress) * prefillFraction
-                        val remainingSec = (initialStepTotalSec - elapsedSec.roundToInt()).coerceAtLeast(2)
-                        tracker.emit(
-                            progress = mapped.coerceAtMost(prefillCeiling),
-                            phaseLabel = prefillPhaseLabel,
-                            estimatedRemainingSec = remainingSec
-                        )
-                    } else {
-                        // Phase B: Smooth inter-token glide + live ticking countdown between token bursts
-                        val sinceLastCalibrationSec = (now - lastCalibratedAtMs) / 1000f
-                        val tickedEta = (lastCalibratedEtaSec - sinceLastCalibrationSec)
-                            .let { ceil(it).toInt() }
-                            .coerceAtLeast(1)
+        // Unified continuous 120ms fluid ticker spanning BOTH prefill AND token decode
+        val fluidTickerJob = launch {
+            val readOverflowCeiling = (readEndProgress + (passEndProgress - readEndProgress) * 0.28f)
+                .coerceAtMost(passEndProgress - 0.08f)
 
-                        val sinceLastTokenSec = (now - lastTokenAtMs) / 1000f
-                        val currentP = tracker.currentProgress()
-                        val softCap = (endProgress - 0.012f).coerceAtLeast(currentP)
-                        val nudgedP = if (sinceLastTokenSec >= 0.25f && currentP < softCap) {
-                            (currentP + 0.0018f).coerceAtMost(softCap)
+            while (isActive && !cancelRequested.get()) {
+                delay(120L)
+                val now = System.currentTimeMillis()
+                val currentP = tracker.currentProgress
+
+                val (stageToEmit, labelToEmit, nextProgress, nextEta) = synchronized(stateLock) {
+                    if (firstTokenAtMs == 0L) {
+                        // Reading / Prefill phase: linear climb through expected duration, then smooth
+                        // asymptotic glide toward readOverflowCeiling so it NEVER hard-freezes.
+                        val prefillElapsed = (now - passStartMs) / 1000f
+                        val targetP = if (prefillElapsed <= estPrefillSec * 0.90f) {
+                            val ratio = (prefillElapsed / estPrefillSec).coerceIn(0f, 0.90f)
+                            passStartProgress + ratio * (readEndProgress - passStartProgress)
                         } else {
-                            currentP
+                            val over = (prefillElapsed - estPrefillSec * 0.90f).coerceAtLeast(0f)
+                            val base = passStartProgress + 0.90f * (readEndProgress - passStartProgress)
+                            val tau = (estPrefillSec * 1.45f).coerceAtLeast(2.4f)
+                            val ease = 1f - exp(-over / tau)
+                            base + ease * (readOverflowCeiling - base)
                         }
-                        tracker.emit(
-                            progress = nudgedP,
-                            phaseLabel = generatingPhaseLabel,
-                            estimatedRemainingSec = tickedEta
-                        )
+                        // Guarantee gentle visible creep if gap remains
+                        val minFluidStep = ((readOverflowCeiling - currentP) * 0.018f).coerceAtLeast(0.0005f)
+                        val steppedP = maxOf(targetP, currentP + minFluidStep).coerceAtMost(readOverflowCeiling)
+
+                        // Smoothly adapt ETA when prefill runs longer than expected
+                        val remPrefill = if (prefillElapsed < estPrefillSec) {
+                            (estPrefillSec - prefillElapsed).coerceAtLeast(0.8f)
+                        } else {
+                            // Gently estimate remaining prefill tail without locking on 1s
+                            (estPrefillSec * 0.35f / (1f + (prefillElapsed - estPrefillSec) / estPrefillSec.coerceAtLeast(2f)))
+                                .coerceAtLeast(0.9f)
+                        }
+                        val rawEta = remPrefill + initialDecodeSec + remainingWorkAfterPassSec
+                        smoothedEtaSec = smoothedEtaSec * 0.72f + rawEta * 0.28f
+
+                        Quad(readStage, readLabel, steppedP, ceil(smoothedEtaSec).toInt())
+                    } else {
+                        // Writing / Decode phase: blend real token anchor with continuous gentle glide
+                        val decodeElapsed = ((now - firstTokenAtMs) / 1000f).coerceAtLeast(0.12f)
+                        val generated = acc.length.toFloat()
+
+                        if (decodeElapsed >= 0.45f && generated >= 18f) {
+                            val liveRate = (generated / decodeElapsed).coerceIn(5f, 1000f)
+                            smoothedDecodeRate = smoothedDecodeRate * 0.80f + liveRate * 0.20f
+                        }
+
+                        // Softly expand expected chars only when output nears estimate, leaving breathing room
+                        if (generated > adaptiveExpectedChars * 0.86f) {
+                            adaptiveExpectedChars = maxOf(adaptiveExpectedChars, generated * 1.16f)
+                        }
+
+                        val writeSpan = (passEndProgress - writeStartProgress).coerceAtLeast(0.04f)
+                        val tokenFraction = (generated / adaptiveExpectedChars).coerceIn(0.01f, 0.96f)
+                        val tokenAnchoredP = writeStartProgress + tokenFraction * writeSpan
+                        lastTokenAnchorProgress = maxOf(lastTokenAnchorProgress, tokenAnchoredP)
+
+                        // Always creep forward gently toward passEndProgress if waiting on a slow token burst
+                        val remainingGap = (passEndProgress - currentP).coerceAtLeast(0f)
+                        val gentleCreep = (remainingGap * 0.022f).coerceIn(0.0004f, 0.0045f)
+                        val desiredP = maxOf(lastTokenAnchorProgress, currentP + gentleCreep)
+                            .coerceAtMost(passEndProgress)
+                        // Cap per-tick jump so progress glides silky-smooth without sudden lurches
+                        val steppedP = (currentP + (desiredP - currentP).coerceAtMost(0.024f))
+                            .coerceAtMost(passEndProgress)
+
+                        // Sync countdown timer smoothly from live decode pace + remaining gap
+                        val remainingChars = (adaptiveExpectedChars - generated).coerceAtLeast(18f)
+                        val rawDecodeRem = remainingChars / smoothedDecodeRate.coerceAtLeast(4f)
+                        val rawEta = (rawDecodeRem + remainingWorkAfterPassSec).coerceAtLeast(1f)
+                        smoothedEtaSec = smoothedEtaSec * 0.76f + rawEta * 0.24f
+
+                        Quad(writeStage, writeLabel, steppedP, ceil(smoothedEtaSec).toInt())
                     }
                 }
+
+                tracker.emit(
+                    stage = stageToEmit,
+                    phaseLabel = labelToEmit,
+                    targetProgress = nextProgress,
+                    estimatedRemainingSec = nextEta
+                )
             }
         }
 
         val handleDelta: (String) -> Unit = { delta ->
             val now = System.currentTimeMillis()
-            var emitProgress = 0f
-            var emitEta = 1
-            var previewSnapshot: String? = null
-            var shouldEmit = false
-
             synchronized(stateLock) {
                 if (firstTokenAtMs == 0L) {
                     firstTokenAtMs = now
-                    genStartProgress = tracker.currentProgress().coerceIn(startProgress, prefillCeiling)
+                    val actualPrefillSec = ((now - passStartMs) / 1000f).coerceAtLeast(0.15f)
+                    observedPrefillRate = (promptTokens / actualPrefillSec).coerceIn(4f, 1200f)
+                    writeStartProgress = maxOf(tracker.currentProgress, readEndProgress)
+                        .coerceAtMost(passEndProgress - 0.06f)
                 }
-                lastTokenAtMs = now
                 acc.append(delta)
-
-                if (now - lastPreviewAtMs >= 180L || acc.length <= 20) {
-                    lastPreviewAtMs = now
-                    val generatedChars = acc.length
-                    val elapsedGenSec = ((now - firstTokenAtMs).coerceAtLeast(250L)) / 1000f
-                    if (elapsedGenSec >= 0.7f && generatedChars >= 20) {
-                        val instantRate = (generatedChars / elapsedGenSec).coerceIn(10f, 520f)
-                        smoothedRate = smoothedRate * 0.65f + instantRate * 0.35f
-                    }
-                    // Adaptive soft ceiling so progress keeps moving smoothly even on longer outputs
-                    val dynamicTarget = maxOf(expectedChars.toFloat(), generatedChars * 1.14f)
-                    val stepFraction = (generatedChars / dynamicTarget).coerceIn(0.02f, 0.97f)
-                    emitProgress = genStartProgress + (endProgress - genStartProgress) * stepFraction
-
-                    val remainingCharsThisStep = (dynamicTarget - generatedChars).coerceAtLeast(35f)
-                    val totalRemainingChars = remainingCharsThisStep + extraRemainingChars
-                    lastCalibratedEtaSec = (totalRemainingChars / smoothedRate).coerceAtLeast(1f)
-                    lastCalibratedAtMs = now
-                    emitEta = ceil(lastCalibratedEtaSec).toInt().coerceAtLeast(1)
-                    if (emitPartialPreview) {
-                        previewSnapshot = sanitizeMarkdownOutput(acc.toString())
-                    }
-                    shouldEmit = true
-                }
-            }
-
-            if (shouldEmit) {
-                tracker.emit(
-                    progress = emitProgress.coerceIn(startProgress, endProgress - 0.005f),
-                    phaseLabel = generatingPhaseLabel,
-                    estimatedRemainingSec = emitEta,
-                    partialMarkdown = previewSnapshot
-                )
             }
         }
 
-        try {
+        val generatedText = try {
             if (useLocal) {
                 localBridge.generateLlamaChatStream(
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     maxTokens = maxTokens,
+                    contextLength = contextLength,
                     onToken = handleDelta
                 ).getOrThrow()
             } else {
@@ -492,79 +643,277 @@ class MeetingSummaryEngine(
                 ).getOrThrow()
             }
         } finally {
-            heartbeatJob.cancel()
+            fluidTickerJob.cancel()
         }
+
+        val finalDecodeRate = synchronized(stateLock) {
+            if (firstTokenAtMs > 0L && acc.length >= 40) {
+                val totalDecodeSec = ((System.currentTimeMillis() - firstTokenAtMs) / 1000f).coerceAtLeast(0.2f)
+                (acc.length.toFloat() / totalDecodeSec).coerceIn(6f, 1000f)
+            } else {
+                null
+            }
+        }
+
+        PassResult(
+            text = generatedText,
+            observedPrefillTokPerSec = observedPrefillRate,
+            observedDecodeCharsPerSec = finalDecodeRate
+        )
     }
 
-    private fun estimateTargetSummaryChars(transcriptChars: Int, template: SummaryTemplateEntity): Int {
-        val sectionCount = template.markdownSections.lines().count { it.trim().startsWith("##") }.coerceIn(2, 6)
-        val base = sectionCount * 280
-        val scaled = (transcriptChars * 0.22f).toInt().coerceIn(550, 1750)
-        return ((base + scaled) / 2).coerceIn(650, 1800)
-    }
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
-    private fun estimateInitialSeconds(
-        useLocal: Boolean,
-        alreadyWarm: Boolean,
+    private fun estimateTotalWorkSeconds(
+        needsChunking: Boolean,
+        promptChars: Int,
+        chunks: List<String>,
+        template: SummaryTemplateEntity?,
         transcriptChars: Int,
-        chunkCount: Int
-    ): Int {
-        val loadSec = if (useLocal && !alreadyWarm) 6 else 0
-        val evalSec = if (useLocal) (transcriptChars / 900).coerceIn(2, 14) else 2
-        val genSec = if (useLocal) {
-            if (chunkCount > 0) (chunkCount + 1) * 14 else 16
+        calibration: ModelSpeedCalibration
+    ): Float {
+        val finalChars = estimateTargetSummaryChars(transcriptChars, template).toFloat()
+        return if (!needsChunking) {
+            val prefillSec = (promptChars / 3.8f) / calibration.prefillTokensPerSec
+            val decodeSec = finalChars / calibration.decodeCharsPerSec
+            (prefillSec + decodeSec).coerceAtLeast(2f)
         } else {
-            if (chunkCount > 0) (chunkCount + 1) * 4 else 5
+            val perChunkPrefill = chunks.sumOf { ((it.length + 350) / 3.8).toInt() } / calibration.prefillTokensPerSec
+            val perChunkDecode = (chunks.size * 540f) / calibration.decodeCharsPerSec
+            val synthPrefill = ((chunks.size * 540f + 900f) / 3.8f) / calibration.prefillTokensPerSec
+            val synthDecode = finalChars / calibration.decodeCharsPerSec
+            (perChunkPrefill + perChunkDecode + synthPrefill + synthDecode).coerceAtLeast(4f)
         }
-        return (loadSec + evalSec + genSec).coerceAtLeast(3)
     }
 
-    private fun buildSummarySystemPrompt(template: SummaryTemplateEntity): String = """
-        You are an expert meeting note-taker. Read the multi-speaker transcript and produce concise, scannable Markdown notes capturing every important detail, question asked, and clarification or answer given.
+    private fun resolveContextBudget(useLocal: Boolean, localModel: LocalModelEntity?): ContextBudget {
+        if (!useLocal) {
+            return ContextBudget(
+                modelBucket = "cloud",
+                maxContextLength = 4096,
+                maxSinglePassChars = 36_000,
+                chunkSizeChars = 24_000,
+                singlePassMaxTokens = 960,
+                synthesisMaxTokens = 1080,
+                estimatedColdLoadSec = 0f
+            )
+        }
 
-        RULES:
-        1. Follow the exact Markdown section headings (## ...) from the template below.
-        2. Never invent facts, tools, or answers that were not spoken.
-        3. If a section has no relevant items, write "- None mentioned."
-        4. Use crisp bullets ("- ") and **bold** labels. Never wrap output in code fences.
-        5. Be concise and direct so the reader can update documents quickly.
+        val totalRamGb = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            memInfo.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        }.getOrDefault(6.0)
 
-        TEMPLATE: ${template.title}
-        ${template.markdownSections}
-    """.trimIndent()
+        val descriptor = "${localModel?.id.orEmpty()} ${localModel?.name.orEmpty()}".lowercase()
+        val isLargeLocal = descriptor.contains("4b") || descriptor.contains("7b") || descriptor.contains("8b")
+        val isSmallLocal = descriptor.contains("1.5b") || descriptor.contains("1b") || descriptor.contains("2b")
+
+        return when {
+            isLargeLocal && totalRamGb >= 7.2 -> ContextBudget(
+                modelBucket = "large_4b",
+                maxContextLength = 6144,
+                maxSinglePassChars = 14_400,
+                chunkSizeChars = 9_600,
+                singlePassMaxTokens = 760,
+                synthesisMaxTokens = 820,
+                estimatedColdLoadSec = 4.2f
+            )
+            isLargeLocal -> ContextBudget(
+                modelBucket = "large_4b",
+                maxContextLength = 4096,
+                maxSinglePassChars = 10_400,
+                chunkSizeChars = 7_400,
+                singlePassMaxTokens = 720,
+                synthesisMaxTokens = 780,
+                estimatedColdLoadSec = 4.2f
+            )
+            isSmallLocal -> ContextBudget(
+                modelBucket = "small_2b",
+                maxContextLength = 4096,
+                maxSinglePassChars = 7_200,
+                chunkSizeChars = 5_200,
+                singlePassMaxTokens = 580,
+                synthesisMaxTokens = 640,
+                estimatedColdLoadSec = 2.0f
+            )
+            else -> ContextBudget(
+                modelBucket = "mid_3b",
+                maxContextLength = 4096,
+                maxSinglePassChars = 9_600,
+                chunkSizeChars = 6_800,
+                singlePassMaxTokens = 680,
+                synthesisMaxTokens = 740,
+                estimatedColdLoadSec = 3.0f
+            )
+        }
+    }
+
+    private fun estimateTargetSummaryChars(transcriptChars: Int, template: SummaryTemplateEntity?): Int {
+        val sections = template?.markdownSections?.trim().orEmpty()
+        val sectionCount = if (sections.isBlank()) {
+            4
+        } else {
+            sections.lines().count { it.trim().startsWith("##") }.coerceIn(2, 6)
+        }
+        val base = sectionCount * 255
+        val scaled = (transcriptChars * 0.20f).toInt().coerceIn(520, 1650)
+        return ((base + scaled) / 2).coerceIn(620, 1700)
+    }
+
+    /**
+     * Compact, high-signal system prompts:
+     * - When [template] is null (Smart Auto mode): produces a natural, section-wise conversation
+     *   summary with speaker attribution and automatic Hiring Manager Q&A role detection
+     *   (the Hiring Manager is the speaker who answers the team's questions).
+     * - When an optional [template] is chosen: follows its exact headings & focus tightly.
+     */
+    private fun buildSummarySystemPrompt(
+        template: SummaryTemplateEntity?,
+        hasBookmarks: Boolean
+    ): String {
+        val bookmarkRule = if (hasBookmarks) {
+            "Highlight BOOKMARKED MOMENTS with their [MM:SS] timestamps."
+        } else {
+            "Cite inline [MM:SS] timestamps on key points, Q&A, and next steps."
+        }
+
+        if (template == null) {
+            return """
+                You are an expert conversation analyst. Summarize the transcript clearly and naturally into clean, scannable Markdown sections—no rigid template fluff.
+                Speaker Role Intelligence:
+                - Identify who is speaking and what each speaker contributed.
+                - In hiring or intake conversations, the **Hiring Manager** is the speaker who consistently answers questions and clarifies requirements while others ask questions or follow-ups. Identify them clearly (e.g., **Hiring Manager** or their name if labeled).
+                Structure your Markdown cleanly using natural ## headings that fit the conversation:
+                ## Conversation Summary
+                2–3 crisp sentences summarizing what the call was about and its main outcome.
+                ## Discussion by Speaker
+                - Attribute key points, context, and decisions to each speaker (noting the **Hiring Manager** where clear).
+                ## Questions & Answers
+                - Capture every question asked by participants paired directly with the exact answer given: **Q ([Speaker]):** [question] → **A ([Hiring Manager / Speaker]):** [answer] [MM:SS].
+                - Omit this section only if no questions were asked.
+                ## Key Takeaways & Next Steps
+                - Bullet concrete requirements, decisions, owners, and follow-ups. $bookmarkRule
+                Rules:
+                - Stay 100% faithful to what was actually spoken; never invent facts or timestamps.
+                - Output clean Markdown ("## " headings and "- " bullets with **bold** labels) only — no preamble, no code fences.
+            """.trimIndent()
+        }
+
+        val cleanSections = template.markdownSections.trim()
+        if (cleanSections.isEmpty()) {
+            val descLine = template.description.trim().takeIf { it.isNotEmpty() }
+                ?.let { "\nFocus: $it" }
+                .orEmpty()
+            return """
+                You are a precise meeting analyst. Summarize the transcript into crisp, scannable Markdown strictly matching what was discussed.
+                Rules:
+                - Follow the template title/focus only; never force unrelated headings unless discussed.
+                - Use 3–4 natural ## headings. Name speaker owners and identify the Hiring Manager (the speaker answering questions) when applicable. $bookmarkRule
+                - Never invent facts or timestamps. Output clean Markdown bullets ("- ") with **bold** labels only — no preamble, no code fences.
+                Template: ${template.title}$descLine
+            """.trimIndent()
+        }
+
+        val hasExplicitHeadings = cleanSections.lines().any { it.trim().startsWith("##") }
+        val headingRule = if (hasExplicitHeadings) {
+            "Use the exact ## headings from the template below."
+        } else {
+            "Follow the template instructions below using clear ## headings."
+        }
+        return """
+            You are a precise meeting analyst. Produce concise, high-value Markdown notes strictly grounded in the transcript.
+            Rules:
+            - $headingRule
+            - Attribute points by speaker; in hiring calls, recognize the Hiring Manager as the speaker answering the team's questions. $bookmarkRule
+            - Never invent facts or timestamps. Write "- None mentioned." for any empty section.
+            - Output clean Markdown bullets ("- ") with **bold** labels only — no preamble, no code fences.
+            Template: ${template.title}
+            $cleanSections
+        """.trimIndent()
+    }
 
     private fun buildSinglePassUserPrompt(
         meetingTitle: String,
-        template: SummaryTemplateEntity,
+        durationLabel: String,
+        speakerRoster: String,
+        bookmarksBlock: String,
+        template: SummaryTemplateEntity?,
         formattedTranscript: String
-    ): String = """
-        Meeting: $meetingTitle
-        Template: ${template.title}
-
-        Transcript:
-        $formattedTranscript
-
-        Write the structured Markdown summary now using the exact template headings.
-    """.trimIndent()
+    ): String {
+        val label = template?.title ?: "Smart Auto conversation"
+        return buildString {
+            appendLine("Meeting: $meetingTitle ($durationLabel)")
+            if (speakerRoster.isNotBlank()) appendLine(speakerRoster)
+            if (bookmarksBlock.isNotBlank()) {
+                appendLine(bookmarksBlock)
+            }
+            appendLine()
+            appendLine("Transcript:")
+            appendLine(formattedTranscript)
+            appendLine()
+            append("Write the $label summary in clean Markdown now.")
+        }
+    }
 
     private fun buildSynthesisUserPrompt(
         meetingTitle: String,
-        template: SummaryTemplateEntity,
+        durationLabel: String,
+        speakerRoster: String,
+        bookmarksBlock: String,
+        template: SummaryTemplateEntity?,
         combinedNotes: String
-    ): String = """
-        Meeting: $meetingTitle
-        Template: ${template.title}
+    ): String {
+        val label = template?.title ?: "Smart Auto conversation"
+        return buildString {
+            appendLine("Meeting: $meetingTitle ($durationLabel)")
+            if (speakerRoster.isNotBlank()) appendLine(speakerRoster)
+            if (bookmarksBlock.isNotBlank()) {
+                appendLine(bookmarksBlock)
+            }
+            appendLine()
+            appendLine("Section notes:")
+            appendLine(combinedNotes)
+            appendLine()
+            append("Merge and deduplicate into the final $label Markdown summary preserving speaker roles, Q&A answers, and [MM:SS] timestamps.")
+        }
+    }
 
-        Condensed notes from all parts of the meeting:
-        $combinedNotes
+    private fun buildSpeakerRosterLine(speakers: List<SpeakerEntity>): String {
+        if (speakers.isEmpty()) return ""
+        val formatted = speakers.joinToString(", ") { spk ->
+            if (spk.roleTag.isNotBlank()) "${spk.displayName} (${spk.roleTag})" else spk.displayName
+        }
+        return "Speakers: $formatted"
+    }
 
-        Merge and deduplicate into one clean Markdown summary following the exact template headings.
-    """.trimIndent()
+    private fun buildBookmarksContextBlock(
+        vadSegments: List<VadSegmentEntity>,
+        transcript: List<TranscriptSegmentEntity>,
+        speakers: List<SpeakerEntity>
+    ): String {
+        val bookmarked = vadSegments.filter { it.isBookmarked }
+        if (bookmarked.isEmpty()) return ""
+        val speakerMap = speakers.associateBy { it.speakerKey }
+        val lines = bookmarked.take(8).map { vad ->
+            val stamp = formatDurationClock(vad.startMs)
+            val nearest = transcript.minByOrNull { seg ->
+                when {
+                    vad.startMs in seg.startMs..seg.endMs -> 0L
+                    else -> minOf(abs(seg.startMs - vad.startMs), abs(seg.endMs - vad.startMs))
+                }
+            }
+            if (nearest != null) {
+                val spk = speakerMap[nearest.speakerKey]?.displayName ?: nearest.speakerKey
+                "- [$stamp] $spk: \"${nearest.text.trim().take(150)}\""
+            } else {
+                "- [$stamp] Bookmarked moment"
+            }
+        }
+        return "BOOKMARKED MOMENTS:\n" + lines.joinToString("\n")
+    }
 
-    /**
-     * Compact transcript formatter: merges consecutive turns from the same speaker and adds
-     * lightweight periodic time anchors (~every 2 minutes) to cut redundant prompt tokens by ~35%.
-     */
     private fun formatCompactSpeakerTranscript(
         segments: List<TranscriptSegmentEntity>,
         speakers: List<SpeakerEntity>
@@ -572,7 +921,7 @@ class MeetingSummaryEngine(
         val speakerMap = speakers.associateBy { it.speakerKey }
         val sb = StringBuilder()
         var lastSpeakerKey: String? = null
-        var lastTimeMarkerMs = -120_000L
+        var lastTimeMarkerMs = -60_000L
 
         for (seg in segments) {
             val cleanText = seg.text.trim()
@@ -587,7 +936,7 @@ class MeetingSummaryEngine(
                 }
             }
 
-            if (seg.startMs - lastTimeMarkerMs >= 120_000L) {
+            if (seg.startMs - lastTimeMarkerMs >= 60_000L) {
                 if (sb.isNotEmpty()) sb.append("\n")
                 sb.append("[").append(formatDurationClock(seg.startMs)).append("]\n")
                 lastTimeMarkerMs = seg.startMs
@@ -605,33 +954,98 @@ class MeetingSummaryEngine(
         return sb.toString().trim()
     }
 
-    private fun splitTranscriptChunks(text: String, chunkSizeChars: Int): List<String> {
-        val lines = text.lines()
-        val chunks = mutableListOf<String>()
-        val current = StringBuilder()
-        for (line in lines) {
-            if (current.length + line.length + 1 > chunkSizeChars && current.isNotEmpty()) {
-                chunks.add(current.toString().trim())
-                val tail = current.toString().lines().takeLast(2).joinToString("\n")
-                current.clear()
-                if (tail.isNotBlank()) {
-                    current.append(tail).append("\n")
+    /**
+     * Meetily-inspired gap-free boundary chunker:
+     * Splits strictly on speaker-turn/line boundaries (or sentence boundaries for ultra-long turns)
+     * and advances strictly from the actual emitted boundary minus a 2-line context overlap so
+     * zero spoken content is ever dropped between chunks.
+     */
+    private fun splitTranscriptBoundarySafe(text: String, chunkSizeChars: Int): List<String> {
+        val rawUnits = text.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .flatMap { line ->
+                if (line.length <= chunkSizeChars) {
+                    listOf(line)
+                } else {
+                    splitLongLineBySentences(line, chunkSizeChars)
                 }
             }
-            current.append(line).append("\n")
-        }
-        if (current.isNotBlank()) {
-            chunks.add(current.toString().trim())
+
+        if (rawUnits.isEmpty()) return emptyList()
+        val chunks = mutableListOf<String>()
+        var startIdx = 0
+
+        while (startIdx < rawUnits.size) {
+            val sb = StringBuilder()
+            var endIdx = startIdx
+            while (endIdx < rawUnits.size) {
+                val candidate = rawUnits[endIdx]
+                val extra = candidate.length + if (sb.isEmpty()) 0 else 1
+                if (sb.isNotEmpty() && sb.length + extra > chunkSizeChars) {
+                    break
+                }
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(candidate)
+                endIdx++
+            }
+            chunks.add(sb.toString())
+            if (endIdx >= rawUnits.size) break
+            // Advance strictly from actual emitted endIdx with 2-line overlap, guaranteeing progress
+            val nextStart = (endIdx - 2).coerceAtLeast(startIdx + 1)
+            startIdx = nextStart
         }
         return chunks
     }
 
+    private fun splitLongLineBySentences(line: String, maxChars: Int): List<String> {
+        val sentences = line.split(Regex("(?<=[.!?])\\s+"))
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        for (s in sentences) {
+            if (cur.isNotEmpty() && cur.length + s.length + 1 > maxChars) {
+                out.add(cur.toString().trim())
+                cur.clear()
+            }
+            if (s.length > maxChars) {
+                var pos = 0
+                while (pos < s.length) {
+                    val end = (pos + maxChars).coerceAtMost(s.length)
+                    out.add(s.substring(pos, end).trim())
+                    pos = end
+                }
+            } else {
+                if (cur.isNotEmpty()) cur.append(' ')
+                cur.append(s)
+            }
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString().trim())
+        return out
+    }
+
     private fun sanitizeMarkdownOutput(raw: String): String {
         var text = raw.trim()
+        text = text.replace(Regex("(?s)<think>.*?</think>"), "").trim()
+        val unclosedThinkIdx = text.indexOf("<think>")
+        if (unclosedThinkIdx >= 0) {
+            text = text.substring(0, unclosedThinkIdx).trim()
+        }
         if (text.startsWith("```")) {
             text = text.removePrefix("```markdown").removePrefix("```md").removePrefix("```").trim()
             if (text.endsWith("```")) {
                 text = text.removeSuffix("```").trim()
+            }
+        }
+        val lines = text.lines()
+        if (lines.size >= 2) {
+            val firstLower = lines.first().trim().lowercase()
+            val isChattyIntro = (firstLower.startsWith("sure") ||
+                firstLower.startsWith("here is") ||
+                firstLower.startsWith("here's") ||
+                firstLower.startsWith("below is")) &&
+                !firstLower.startsWith("#")
+            if (isChattyIntro && lines.drop(1).any { it.trim().startsWith("#") }) {
+                text = lines.drop(1).joinToString("\n").trim()
             }
         }
         return text

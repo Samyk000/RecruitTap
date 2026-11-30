@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.os.PowerManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
@@ -80,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -87,13 +91,18 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.audio.LiveAudioLevel
 import com.example.data.ModelStatus
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
+import com.example.ui.viewmodel.ActiveBackgroundTask
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -151,12 +160,13 @@ fun AmbientStudioBackground(
 }
 
 /**
- * Plain non-Compose mutable physics state for the Siri Liquid Glass Orb.
- * Keeping all 60-120fps motion math outside Compose Snapshot state guarantees
- * ZERO composable recompositions per second while animating.
+ * Plain non-Compose mutable water-physics state for the Siri Liquid Glass Orb.
+ * Spring-damped fluid momentum + multi-harmonic wave phase stay strictly outside Compose Snapshot
+ * state -> 0 recompositions/sec with silky, realistic water inertia.
  */
 private class LiquidGlassOrbPhysics {
     var timeSec: Float = 0f
+    var waterPhase: Float = 0f
     var swirlAngle: Float = 0f
     var smoothEnergy: Float = 0f
     var lowEnergy: Float = 0f
@@ -165,22 +175,180 @@ private class LiquidGlassOrbPhysics {
     var activeBlend: Float = 0f
     var pausedBlend: Float = 0f
     var speechBlend: Float = 0f
+    // Spring-damped slosh tilt & surface surge for authentic liquid water inertia
+    var fillLevel: Float = 0.56f
+    var sloshAngleDeg: Float = 0f
+    var sloshVelocity: Float = 0f
+    var rippleStrength: Float = 0.14f
+    var recordingPulsePhase: Float = 0f
 }
 
 /**
- * Translucent Siri-Style Liquid Glass Orb with Swirling Internal Fluid (0 recompositions/sec).
+ * Geometry- and theme-keyed cache of static GPU brushes & sphere clip path for [SiriLiquidGlassOrb].
+ * Eliminates 6+ Brush/List/Array allocations per frame during active 90Hz/120Hz/144Hz rendering.
+ */
+private class OrbStaticShaderCache {
+    var sphereR: Float = -1f
+    var cx: Float = -1f
+    var cy: Float = -1f
+    var isDark: Boolean = true
+    var c1: Color = Color.Unspecified
+    var c2: Color = Color.Unspecified
+    var c3: Color = Color.Unspecified
+
+    val clipSpherePath: Path = Path()
+    var glassChamberBrush: Brush? = null
+    var depthVignetteBrush: Brush? = null
+    var domeSpecularBrush: Brush? = null
+    var rimHighlightBrush: Brush? = null
+    var sweepRimBrush: Brush? = null
+
+    fun ensureUpdated(
+        cx: Float,
+        cy: Float,
+        sphereR: Float,
+        isDark: Boolean,
+        c1: Color,
+        c2: Color,
+        c3: Color
+    ) {
+        val geomChanged = this.sphereR != sphereR || this.cx != cx || this.cy != cy
+        val themeChanged = this.isDark != isDark
+        val colorsChanged = this.c1 != c1 || this.c2 != c2 || this.c3 != c3
+        if (!geomChanged && !themeChanged && !colorsChanged && glassChamberBrush != null) return
+
+        this.cx = cx
+        this.cy = cy
+        this.sphereR = sphereR
+        this.isDark = isDark
+        this.c1 = c1
+        this.c2 = c2
+        this.c3 = c3
+        val center = Offset(cx, cy)
+
+        if (geomChanged) {
+            clipSpherePath.reset()
+            clipSpherePath.addOval(
+                Rect(
+                    left = cx - sphereR,
+                    top = cy - sphereR,
+                    right = cx + sphereR,
+                    bottom = cy + sphereR
+                )
+            )
+            depthVignetteBrush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.Transparent,
+                    0.66f to Color.Transparent,
+                    0.90f to Color(0x40050814),
+                    1.0f to Color(0x8A030610)
+                ),
+                center = center,
+                radius = sphereR
+            )
+            domeSpecularBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.46f),
+                    Color.White.copy(alpha = 0.12f),
+                    Color.Transparent
+                ),
+                startY = cy - sphereR * 0.89f,
+                endY = cy - sphereR * 0.12f
+            )
+            rimHighlightBrush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.72f),
+                    Color.White.copy(alpha = 0.05f)
+                ),
+                start = Offset(cx - sphereR, cy - sphereR),
+                end = Offset(cx + sphereR * 0.35f, cy + sphereR * 0.35f)
+            )
+        }
+
+        if (geomChanged || themeChanged) {
+            val glassTop = if (isDark) Color(0xCC0A0F1E) else Color(0xD8151F38)
+            val glassMid = if (isDark) Color(0xE610182E) else Color(0xE81C294A)
+            val glassBottom = if (isDark) Color(0xF2151E38) else Color(0xF2202E54)
+            glassChamberBrush = Brush.verticalGradient(
+                colors = listOf(glassTop, glassMid, glassBottom),
+                startY = cy - sphereR,
+                endY = cy + sphereR
+            )
+        }
+
+        if (geomChanged || colorsChanged) {
+            sweepRimBrush = Brush.sweepGradient(
+                colorStops = arrayOf(
+                    0.00f to Color.White.copy(alpha = 0.50f),
+                    0.24f to c1.copy(alpha = 0.82f),
+                    0.52f to c2.copy(alpha = 0.68f),
+                    0.78f to c3.copy(alpha = 0.78f),
+                    1.00f to Color.White.copy(alpha = 0.50f)
+                ),
+                center = center
+            )
+        }
+    }
+}
+
+/**
+ * Helper that writes a smooth, continuous organic water surface polygon into a pre-allocated [Path]
+ * using quadratic midpoint smoothing (zero allocations, zero hard wireframe lines).
+ */
+private fun buildWaterBodyPath(
+    path: Path,
+    leftX: Float,
+    rightX: Float,
+    bottomY: Float,
+    surfaceY: Float,
+    waveAmp: Float,
+    phase: Float,
+    freq1: Float,
+    freq2: Float,
+    tiltSlope: Float,
+    steps: Int = 22
+) {
+    path.reset()
+    val width = rightX - leftX
+    val invSteps = 1f / steps
+
+    fun sampleY(i: Int): Float {
+        val u = i * invSteps
+        val centered = u - 0.5f
+        val theta1 = u * freq1 + phase
+        val theta2 = u * freq2 - phase * 1.37f + 1.15f
+        val theta3 = u * (freq1 * 2.15f) + phase * 1.85f
+        val wave = (sin(theta1) * 0.56f + cos(theta2) * 0.30f + sin(theta3) * 0.14f) * waveAmp
+        return surfaceY + centered * tiltSlope + wave
+    }
+
+    val y0 = sampleY(0)
+    path.moveTo(leftX, y0)
+    var prevX = leftX
+    var prevY = y0
+    for (i in 1..steps) {
+        val curX = leftX + width * (i * invSteps)
+        val curY = sampleY(i)
+        val midX = (prevX + curX) * 0.5f
+        val midY = (prevY + curY) * 0.5f
+        path.quadraticTo(prevX, prevY, midX, midY)
+        prevX = curX
+        prevY = curY
+    }
+    path.lineTo(rightX, prevY)
+    path.lineTo(rightX, bottomY)
+    path.lineTo(leftX, bottomY)
+    path.close()
+}
+
+/**
+ * Translucent Siri-Style Liquid Glass Orb filled with Realistic Swirling Water (0 recompositions/sec).
  *
- * - Reads 20Hz microphone levels lock-free from `audioLevelProvider` strictly inside `withFrameNanos`
- *   and draws inside `Canvas` using pre-allocated reusable `Path` instances and hardware-accelerated
- *   alpha compositing (zero `BlendMode.Screen` software saveLayers).
- * - Visual anatomy:
- *   1. Soft breathing outer glass aura halo
- *   2. Deep translucent glass sphere base
- *   3. Swirling multi-color caustic fluid pools + 3 undulating cubic-bezier liquid ribbons clipped
- *      strictly inside the glass dome, surging gracefully with voice low/mid/high energy
- *   4. Curved upper-left specular glass lens highlight, secondary glint, bottom internal bounce light,
- *      and slowly rotating chromatic glass rim refraction
- *   5. Direct tactile tap target with frosted translucent center Mic / Stop icon and GPU spring press squish
+ * - Zero hard wireframe wave lines: renders 3 translucent volumetric water bodies overlapping with
+ *   subsurface color refraction, soft glossy water meniscus glow, underwater caustic light pools,
+ *   gently rising micro-bubbles, and curved 3D liquid glass optics.
+ * - Spring-damped water inertia reacts fluidly and seamlessly when recording starts, speech rises,
+ *   or voices quiet down.
  */
 @Composable
 fun SiriLiquidGlassOrb(
@@ -199,25 +367,35 @@ fun SiriLiquidGlassOrb(
     val smooth = uiPrefs.smoothAnimations
     val isActive = isRecording || isPaused
 
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val powerManager = remember(context) {
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
     val currentRecording by rememberUpdatedState(isRecording)
     val currentPaused by rememberUpdatedState(isPaused)
     val currentSpeech by rememberUpdatedState(isSpeechDetected)
+    val currentPressed by rememberUpdatedState(isPressed)
     val currentProvider by rememberUpdatedState(audioLevelProvider)
 
     val physics = remember { LiquidGlassOrbPhysics() }
     // Single frame ticker read ONLY inside Canvas draw scope & graphicsLayer -> 0 recompositions/sec!
     val frameTick = remember { mutableLongStateOf(0L) }
 
-    // Pre-allocated reusable Path objects -> 0 Path allocations per frame
-    val clipSpherePath = remember { Path() }
-    val wavePath1 = remember { Path() }
-    val wavePath2 = remember { Path() }
-    val wavePath3 = remember { Path() }
-    var cachedClipRadius by remember { mutableStateOf(-1f) }
+    // Pre-allocated reusable Path & static shader cache -> minimal allocations per frame
+    val shaderCache = remember { OrbStaticShaderCache() }
+    val waterBackPath = remember { Path() }
+    val waterMidPath = remember { Path() }
+    val waterFrontPath = remember { Path() }
 
-    LaunchedEffect(smooth) {
+    LaunchedEffect(smooth, lifecycleOwner) {
         if (!smooth) {
             physics.timeSec = 0f
+            physics.waterPhase = 0f
             physics.swirlAngle = 0f
             physics.smoothEnergy = 0f
             physics.lowEnergy = 0f
@@ -225,60 +403,135 @@ fun SiriLiquidGlassOrb(
             physics.highEnergy = 0f
             physics.activeBlend = if (currentRecording) 1f else 0f
             physics.pausedBlend = if (currentPaused) 1f else 0f
+            physics.fillLevel = if (currentRecording) 0.66f else 0.56f
+            physics.sloshAngleDeg = 0f
+            physics.rippleStrength = 0.14f
             frameTick.longValue = frameTick.longValue + 1L
             return@LaunchedEffect
         }
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                val dt = if (lastNanos == 0L) {
-                    0.016f
-                } else {
-                    ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                }
-                lastNanos = frameNanos
-                physics.timeSec += dt
+        // Automatically halts frame loop when app is backgrounded or screen turns off (0% GPU/CPU drain)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNanos = 0L
+            var lastRenderCommitNanos = 0L
+            var lastPowerCheckNanos = 0L
+            var isPowerSave = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
 
-                val rec = currentRecording
-                val paused = currentPaused
-                val speech = currentSpeech
+            while (true) {
+                withFrameNanos { frameNanos ->
+                    if (frameNanos - lastPowerCheckNanos > 2_000_000_000L) {
+                        lastPowerCheckNanos = frameNanos
+                        isPowerSave = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
+                    }
 
-                val blendRate = (dt * 6.0f).coerceIn(0f, 1f)
+                    val rec = currentRecording
+                    val paused = currentPaused
+                    val pressed = currentPressed
+
+                    // Adaptive Refresh Rate Pacing:
+                    // - Active (recording or pressed): unlocked native display Hz (60/90/120/144Hz)
+                    // - Idle / Paused: low-power ~28fps cadence (~16fps in Power Saver) so LTPO steps down
+                    val minFrameIntervalNs = when {
+                        rec || pressed -> if (isPowerSave) 16_000_000L else 0L
+                        isPowerSave -> 62_000_000L
+                        else -> 35_000_000L
+                    }
+                    if (minFrameIntervalNs > 0L &&
+                        lastRenderCommitNanos != 0L &&
+                        (frameNanos - lastRenderCommitNanos) < minFrameIntervalNs
+                    ) {
+                        return@withFrameNanos
+                    }
+
+                    val dt = if (lastNanos == 0L) {
+                        0.016f
+                    } else {
+                        ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    }
+                    lastNanos = frameNanos
+                    lastRenderCommitNanos = frameNanos
+                    physics.timeSec += dt
+
+                    val speech = currentSpeech
+
+                val blendRate = (dt * 4.8f).coerceIn(0f, 1f)
                 physics.activeBlend += ((if (rec) 1f else 0f) - physics.activeBlend) * blendRate
                 physics.pausedBlend += ((if (paused) 1f else 0f) - physics.pausedBlend) * blendRate
-                physics.speechBlend += ((if (rec && speech) 1f else 0f) - physics.speechBlend) * (dt * 7.5f).coerceIn(0f, 1f)
+                physics.speechBlend += ((if (rec && speech) 1f else 0f) - physics.speechBlend) * (dt * 6.0f).coerceIn(0f, 1f)
 
                 val sample = if (rec) currentProvider() else LiveAudioLevel()
                 val rawAmp = if (rec) {
-                    val floor = if (speech) 0.24f else 0.09f
+                    val floor = if (speech) 0.22f else 0.08f
                     sample.amplitude.coerceIn(0f, 1f).coerceAtLeast(floor)
                 } else {
                     0f
                 }
 
-                // Silky asymmetric attack & release envelope
+                // Ultra-silky fluid envelope (smooth attack, languid water settle)
                 val ampRate = if (rawAmp > physics.smoothEnergy) {
-                    (dt * 14f).coerceIn(0f, 1f)
+                    (dt * 9.5f).coerceIn(0f, 1f)
                 } else {
-                    (dt * 4.5f).coerceIn(0f, 1f)
+                    (dt * 3.2f).coerceIn(0f, 1f)
                 }
                 physics.smoothEnergy += (rawAmp - physics.smoothEnergy) * ampRate
 
-                val bandRate = (dt * 9.0f).coerceIn(0f, 1f)
-                val targetLow = if (rec) sample.lowBand.coerceIn(0f, 1f).coerceAtLeast(rawAmp * 0.7f) else 0f
-                val targetMid = if (rec) sample.midBand.coerceIn(0f, 1f).coerceAtLeast(rawAmp * 0.75f) else 0f
-                val targetHigh = if (rec) sample.highBand.coerceIn(0f, 1f).coerceAtLeast(rawAmp * 0.65f) else 0f
+                val bandRate = (dt * 7.0f).coerceIn(0f, 1f)
+                val targetLow = if (rec) sample.lowBand.coerceIn(0f, 1f).coerceAtLeast(rawAmp * 0.72f) else 0f
+                val targetMid = if (rec) sample.midBand.coerceIn(0f, 1f).coerceAtLeast(rawAmp * 0.76f) else 0f
+                val targetHigh = if (rec) sample.highBand.coerceIn(0f, 1f).coerceAtLeast(rawAmp * 0.68f) else 0f
                 physics.lowEnergy += (targetLow - physics.lowEnergy) * bandRate
                 physics.midEnergy += (targetMid - physics.midEnergy) * bandRate
                 physics.highEnergy += (targetHigh - physics.highEnergy) * bandRate
 
-                val speedDeg = when {
-                    rec -> 42f + physics.smoothEnergy * 96f
-                    paused -> 10f
-                    else -> 20f
+                // Smooth water fill level rises organically when recording & speaking
+                val targetFill = when {
+                    rec -> (0.64f + physics.smoothEnergy * 0.16f).coerceIn(0.58f, 0.82f)
+                    paused -> 0.52f
+                    else -> 0.56f + sin(physics.timeSec * 0.9f) * 0.02f
                 }
-                physics.swirlAngle = (physics.swirlAngle + speedDeg * dt) % 360f
+                physics.fillLevel += (targetFill - physics.fillLevel) * (dt * 3.6f).coerceIn(0f, 1f)
+
+                // Harmonic spring-damped liquid slosh inertia (authentic water rocking inside glass)
+                val targetSlosh = if (rec) {
+                    sin(physics.timeSec * 2.1f) * (6.5f + physics.smoothEnergy * 11f) +
+                        (physics.lowEnergy - physics.highEnergy) * 14f
+                } else if (paused) {
+                    sin(physics.timeSec * 0.7f) * 1.8f
+                } else {
+                    sin(physics.timeSec * 1.05f) * 4.2f
+                }
+                val springForce = (targetSlosh - physics.sloshAngleDeg) * 18f
+                physics.sloshVelocity = (physics.sloshVelocity + springForce * dt) * (1f - (dt * 4.4f).coerceIn(0f, 0.5f))
+                physics.sloshAngleDeg = (physics.sloshAngleDeg + physics.sloshVelocity * dt).coerceIn(-18f, 18f)
+
+                // Smooth ripple energy
+                val targetRipple = when {
+                    rec -> 0.24f + physics.smoothEnergy * 0.76f
+                    paused -> 0.08f
+                    else -> 0.14f
+                }
+                physics.rippleStrength += (targetRipple - physics.rippleStrength) * (dt * 4.5f).coerceIn(0f, 1f)
+
+                // Continuous fluid flow clocks
+                val flowSpeed = when {
+                    rec -> 2.35f + physics.smoothEnergy * 3.1f
+                    paused -> 0.65f
+                    else -> 1.15f
+                }
+                physics.waterPhase += flowSpeed * dt
+
+                val swirlSpeed = when {
+                    rec -> 28f + physics.smoothEnergy * 54f
+                    paused -> 7f
+                    else -> 14f
+                }
+                physics.swirlAngle = (physics.swirlAngle + swirlSpeed * dt) % 360f
+
+                if (physics.activeBlend > 0.01f) {
+                    physics.recordingPulsePhase = (physics.recordingPulsePhase + dt * (0.48f + physics.smoothEnergy * 0.32f)) % 1f
+                }
+
                 frameTick.longValue = frameNanos
+                }
             }
         }
     }
@@ -288,11 +541,9 @@ fun SiriLiquidGlassOrb(
     val auroraC = colors.auroraTertiary
     val pausedColor = colors.modifiedInk
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
     val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed && smooth) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 480f),
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f),
         label = "liquidOrbPress"
     )
 
@@ -300,20 +551,17 @@ fun SiriLiquidGlassOrb(
         modifier = modifier.size(152.dp),
         contentAlignment = Alignment.Center
     ) {
-        // GPU-accelerated Liquid Glass Canvas + voice-reactive micro-scale in graphicsLayer
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // Read frameTick & pressScale inside graphicsLayer -> zero recomposition!
                     val _tick = frameTick.longValue
-                    val voiceScale = 1f + physics.smoothEnergy * 0.042f * physics.activeBlend
-                    val totalScale = pressScaleState.value * voiceScale
+                    val buoyancyScale = 1f + physics.smoothEnergy * 0.032f * physics.activeBlend
+                    val totalScale = pressScaleState.value * buoyancyScale
                     scaleX = totalScale
                     scaleY = totalScale
                 }
         ) {
-            // Subscribe draw scope to frameTick (only draw phase invalidates, never composition!)
             val _tick = frameTick.longValue
 
             val cx = size.width / 2f
@@ -322,37 +570,28 @@ fun SiriLiquidGlassOrb(
             val sphereR = 54.dp.toPx()
             val maxR = size.minDimension / 2f
 
-            if (cachedClipRadius != sphereR) {
-                cachedClipRadius = sphereR
-                clipSpherePath.reset()
-                clipSpherePath.addOval(
-                    Rect(
-                        left = cx - sphereR,
-                        top = cy - sphereR,
-                        right = cx + sphereR,
-                        bottom = cy + sphereR
-                    )
-                )
-            }
-
             val t = physics.timeSec
+            val phase = physics.waterPhase
             val swirl = physics.swirlAngle
             val energy = physics.smoothEnergy
             val active = physics.activeBlend
-            val breath = if (smooth) 0.5f + 0.5f * sin(t * (2f * PI.toFloat() / 4.4f)) else 0.5f
+            val ripple = physics.rippleStrength
+            val breath = if (smooth) 0.5f + 0.5f * sin(t * (2f * PI.toFloat() / 4.6f)) else 0.5f
 
             val c1 = if (isPaused) pausedColor else auroraA
             val c2 = if (isPaused) pausedColor.copy(alpha = 0.78f) else auroraB
             val c3 = if (isPaused) auroraC.copy(alpha = 0.58f) else auroraC
 
-            // 1. Subtle Soft Ambient Glass Aura Halo behind the sphere
-            val haloR = (sphereR + 12.dp.toPx() + breath * 5.dp.toPx() + energy * 14.dp.toPx()).coerceAtMost(maxR)
-            val haloAlpha = ((if (isDark) 0.30f else 0.22f) + breath * 0.08f + energy * 0.24f).coerceIn(0f, 0.65f)
+            shaderCache.ensureUpdated(cx, cy, sphereR, isDark, c1, c2, c3)
+
+            // 1. Soft Ambient Caustic Glow beneath the Glass Sphere
+            val haloR = (sphereR + 13.dp.toPx() + breath * 4.dp.toPx() + energy * 14.dp.toPx()).coerceAtMost(maxR)
+            val haloAlpha = ((if (isDark) 0.28f else 0.20f) + breath * 0.07f + energy * 0.24f).coerceIn(0f, 0.62f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         c1.copy(alpha = haloAlpha),
-                        c2.copy(alpha = haloAlpha * 0.45f),
+                        c2.copy(alpha = haloAlpha * 0.42f),
                         Color.Transparent
                     ),
                     center = center,
@@ -362,279 +601,270 @@ fun SiriLiquidGlassOrb(
                 center = center
             )
 
-            // 2. Translucent 3D Glass Sphere Base Shell
-            val baseInner = if (isDark) Color(0xE80C1222) else Color(0xEB151D34)
-            val baseOuter = if (isDark) Color(0xF2151E36) else Color(0xF01F2B4D)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(baseInner, baseOuter),
-                    center = Offset(cx - sphereR * 0.15f, cy - sphereR * 0.18f),
-                    radius = sphereR * 1.15f
-                ),
-                radius = sphereR,
-                center = center
-            )
-
-            // 3. Swirling Multi-Color Liquid Fluid & Undulating Caustics strictly clipped inside Glass Sphere
-            clipPath(clipSpherePath) {
-                // 3a. Three Counter-Drifting Swirling Liquid Light Pools (Siri chromatic plasma depth)
-                val orbitBase = sphereR * (0.34f + energy * 0.14f)
-                val angle1 = Math.toRadians(swirl.toDouble())
-                val angle2 = Math.toRadians((-swirl * 0.74f + 125f).toDouble())
-                val angle3 = Math.toRadians((swirl * 1.18f + 245f).toDouble())
-
-                val pool1Center = Offset(
-                    x = cx + (cos(angle1) * orbitBase * (1f + physics.lowEnergy * 0.25f)).toFloat(),
-                    y = cy + (sin(angle1 * 1.1) * orbitBase * 0.85f).toFloat()
-                )
-                val pool1R = sphereR * (0.78f + breath * 0.08f + physics.lowEnergy * 0.28f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            c1.copy(alpha = (0.72f + energy * 0.22f).coerceIn(0f, 0.94f)),
-                            c1.copy(alpha = 0.22f),
-                            Color.Transparent
-                        ),
-                        center = pool1Center,
-                        radius = pool1R
-                    ),
-                    radius = pool1R,
-                    center = pool1Center
-                )
-
-                val pool2Center = Offset(
-                    x = cx + (cos(angle2) * orbitBase * 1.05f).toFloat(),
-                    y = cy + (sin(angle2 * 0.92) * orbitBase * (0.9f + physics.midEnergy * 0.2f)).toFloat()
-                )
-                val pool2R = sphereR * (0.74f + breath * 0.06f + physics.midEnergy * 0.26f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            c2.copy(alpha = (0.68f + energy * 0.24f).coerceIn(0f, 0.92f)),
-                            c2.copy(alpha = 0.20f),
-                            Color.Transparent
-                        ),
-                        center = pool2Center,
-                        radius = pool2R
-                    ),
-                    radius = pool2R,
-                    center = pool2Center
-                )
-
-                val pool3Center = Offset(
-                    x = cx + (cos(angle3) * orbitBase * 0.88f).toFloat(),
-                    y = cy + (sin(angle3) * orbitBase * 0.95f).toFloat()
-                )
-                val pool3R = sphereR * (0.66f + physics.highEnergy * 0.30f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            c3.copy(alpha = (0.62f + physics.highEnergy * 0.28f).coerceIn(0f, 0.90f)),
-                            c3.copy(alpha = 0.16f),
-                            Color.Transparent
-                        ),
-                        center = pool3Center,
-                        radius = pool3R
-                    ),
-                    radius = pool3R,
-                    center = pool3Center
-                )
-
-                // 3b. Three Flowing Cubic-Bezier Liquid Fluid Ribbons inside the glass dome
-                val leftX = cx - sphereR * 1.18f
-                val rightX = cx + sphereR * 1.18f
-                val bottomY = cy + sphereR * 1.25f
-                val spanW = rightX - leftX
-
-                // Fluid Ribbon 1 (Deep Primary Current)
-                val amp1 = sphereR * (0.14f + breath * 0.05f + physics.lowEnergy * 0.32f)
-                val base1Y = cy + sphereR * (0.12f - active * 0.10f)
-                val p1 = t * (1.8f + active * 2.4f)
-                wavePath1.reset()
-                wavePath1.moveTo(leftX, base1Y + sin(p1) * amp1)
-                wavePath1.cubicTo(
-                    leftX + spanW * 0.33f, base1Y - cos(p1 * 1.15f) * amp1 * 1.35f,
-                    leftX + spanW * 0.66f, base1Y + sin(p1 * 0.92f + 1.4f) * amp1 * 1.35f,
-                    rightX, base1Y - sin(p1 + 0.8f) * amp1
-                )
-                wavePath1.lineTo(rightX, bottomY)
-                wavePath1.lineTo(leftX, bottomY)
-                wavePath1.close()
-
-                rotate(degrees = sin(t * 0.55f) * 14f, pivot = center) {
-                    drawPath(
-                        path = wavePath1,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                c1.copy(alpha = 0.44f + energy * 0.20f),
-                                c2.copy(alpha = 0.26f),
-                                Color.Transparent
-                            ),
-                            startY = base1Y - amp1,
-                            endY = cy + sphereR
-                        )
-                    )
-                    drawPath(
-                        path = wavePath1,
-                        color = Color.White.copy(alpha = 0.24f + energy * 0.22f),
-                        style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                // Fluid Ribbon 2 (Mid Swirling Cyan/Violet Silk Ribbon)
-                val amp2 = sphereR * (0.12f + breath * 0.04f + physics.midEnergy * 0.34f)
-                val base2Y = cy + sphereR * (0.02f - active * 0.06f)
-                val p2 = -t * (2.2f + active * 2.9f) + 2.1f
-                wavePath2.reset()
-                wavePath2.moveTo(leftX, base2Y + cos(p2) * amp2)
-                wavePath2.cubicTo(
-                    leftX + spanW * 0.30f, base2Y + sin(p2 * 1.2f) * amp2 * 1.4f,
-                    leftX + spanW * 0.70f, base2Y - cos(p2 * 0.88f + 1.0f) * amp2 * 1.35f,
-                    rightX, base2Y + sin(p2) * amp2
-                )
-                wavePath2.lineTo(rightX, bottomY)
-                wavePath2.lineTo(leftX, bottomY)
-                wavePath2.close()
-
-                rotate(degrees = -18f + cos(t * 0.65f) * 16f, pivot = center) {
-                    drawPath(
-                        path = wavePath2,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                c2.copy(alpha = 0.40f + energy * 0.22f),
-                                c3.copy(alpha = 0.20f),
-                                Color.Transparent
-                            ),
-                            startY = base2Y - amp2,
-                            endY = cy + sphereR
-                        )
-                    )
-                    drawPath(
-                        path = wavePath2,
-                        color = c3.copy(alpha = 0.36f + energy * 0.26f),
-                        style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                // Fluid Ribbon 3 (High-Frequency Luminous Caustic Filament)
-                val amp3 = sphereR * (0.09f + physics.highEnergy * 0.30f)
-                val base3Y = cy - sphereR * 0.06f
-                val p3 = t * (2.9f + active * 3.6f) + 4.0f
-                wavePath3.reset()
-                wavePath3.moveTo(leftX, base3Y - sin(p3) * amp3)
-                wavePath3.cubicTo(
-                    leftX + spanW * 0.35f, base3Y + cos(p3 * 1.3f) * amp3 * 1.45f,
-                    leftX + spanW * 0.65f, base3Y - sin(p3 * 1.05f) * amp3 * 1.45f,
-                    rightX, base3Y + cos(p3) * amp3
-                )
-                rotate(degrees = 22f + sin(t * 0.78f) * 14f, pivot = center) {
-                    drawPath(
-                        path = wavePath3,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.36f + physics.highEnergy * 0.38f),
-                                c3.copy(alpha = 0.50f + physics.highEnergy * 0.32f),
-                                Color.Transparent
-                            ),
-                            startX = cx - sphereR,
-                            endX = cx + sphereR
-                        ),
-                        style = Stroke(width = (1.6f + physics.highEnergy * 1.5f).dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                // 3c. Translucent Inner Glass Depth Shading (thick refractive crystal rim shadow)
+            // 1b. Silky Expanding Translucent Breath Halo while actively recording (soft mist, never harsh)
+            if (active > 0.02f && smooth) {
+                val p = physics.recordingPulsePhase
+                val easeOut = 1f - (1f - p) * (1f - p)
+                val pulseR = sphereR + 2.dp.toPx() + easeOut * (maxR - sphereR - 2.dp.toPx())
+                val pulseAlpha = ((1f - p) * (1f - p) * (0.20f + energy * 0.34f) * active).coerceIn(0f, 0.52f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.68f to Color.Transparent,
-                            0.92f to Color(0x45050812),
-                            1.0f to Color(0x8804060E)
+                            0.72f to Color.Transparent,
+                            0.90f to c1.copy(alpha = pulseAlpha),
+                            0.97f to c2.copy(alpha = pulseAlpha * 0.7f),
+                            1.00f to Color.Transparent
                         ),
                         center = center,
-                        radius = sphereR
+                        radius = pulseR
                     ),
+                    radius = pulseR,
+                    center = center
+                )
+            }
+
+            // 2. Translucent Crystal Glass Chamber Base (cached GPU shader)
+            shaderCache.glassChamberBrush?.let { glassBrush ->
+                drawCircle(
+                    brush = glassBrush,
                     radius = sphereR,
                     center = center
                 )
+            }
 
-                // 3d. Bottom-Right Internal Caustic Bounce Glow (light refracting out of glass sphere)
-                val bounceCenter = Offset(cx + sphereR * 0.28f, cy + sphereR * 0.42f)
+            // 3. Realistic Volumetric Translucent Water Inside the Glass Sphere
+            clipPath(shaderCache.clipSpherePath) {
+                val leftX = cx - sphereR * 1.18f
+                val rightX = cx + sphereR * 1.18f
+                val bottomY = cy + sphereR * 1.24f
+                val waterSurfaceBaseY = cy + sphereR * (1f - 2f * physics.fillLevel)
+                val sloshTiltPx = sin(Math.toRadians(physics.sloshAngleDeg.toDouble())).toFloat() * sphereR * 0.58f
+
+                // Subtle colored ambient vapor refraction in the upper glass dome
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.20f + physics.speechBlend * 0.18f),
-                            c2.copy(alpha = 0.24f + energy * 0.16f),
+                            c2.copy(alpha = 0.16f + energy * 0.12f),
+                            c1.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx - sphereR * 0.12f, waterSurfaceBaseY - sphereR * 0.18f),
+                        radius = sphereR * 0.95f
+                    ),
+                    radius = sphereR * 0.95f,
+                    center = Offset(cx - sphereR * 0.12f, waterSurfaceBaseY - sphereR * 0.18f)
+                )
+
+                // 3a. Back Deep Water Layer (deep translucent jewel-toned volume)
+                val backWaveAmp = sphereR * (0.045f + ripple * 0.095f + physics.lowEnergy * 0.04f)
+                buildWaterBodyPath(
+                    path = waterBackPath,
+                    leftX = leftX,
+                    rightX = rightX,
+                    bottomY = bottomY,
+                    surfaceY = waterSurfaceBaseY - sphereR * 0.055f,
+                    waveAmp = backWaveAmp,
+                    phase = -phase * 0.78f + 1.4f,
+                    freq1 = 5.4f,
+                    freq2 = 8.8f,
+                    tiltSlope = -sloshTiltPx * 0.65f
+                )
+                drawPath(
+                    path = waterBackPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            c2.copy(alpha = 0.56f + energy * 0.14f),
+                            c1.copy(alpha = 0.48f + energy * 0.14f),
+                            c2.copy(alpha = 0.68f)
+                        ),
+                        startY = waterSurfaceBaseY - sphereR * 0.16f,
+                        endY = cy + sphereR
+                    )
+                )
+
+                // 3b. Mid Swirling Translucent Water Current (chromatic liquid depth overlap)
+                val midWaveAmp = sphereR * (0.050f + ripple * 0.115f + physics.midEnergy * 0.045f)
+                buildWaterBodyPath(
+                    path = waterMidPath,
+                    leftX = leftX,
+                    rightX = rightX,
+                    bottomY = bottomY,
+                    surfaceY = waterSurfaceBaseY + sphereR * 0.01f,
+                    waveAmp = midWaveAmp,
+                    phase = phase * 1.02f + 0.35f,
+                    freq1 = 6.2f,
+                    freq2 = 10.4f,
+                    tiltSlope = sloshTiltPx * 0.85f
+                )
+                drawPath(
+                    path = waterMidPath,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            c1.copy(alpha = 0.62f + energy * 0.18f),
+                            c3.copy(alpha = 0.44f + energy * 0.16f),
+                            c2.copy(alpha = 0.62f)
+                        ),
+                        start = Offset(cx - sphereR * 0.7f, waterSurfaceBaseY - sphereR * 0.1f),
+                        end = Offset(cx + sphereR * 0.7f, cy + sphereR)
+                    )
+                )
+
+                // 3c. Underwater Refracted Caustic Light Pools (soft moving light under the water surface)
+                val causticAngle1 = Math.toRadians(swirl.toDouble())
+                val causticAngle2 = Math.toRadians((-swirl * 0.85f + 140f).toDouble())
+                val causticY = (waterSurfaceBaseY + sphereR * 0.48f).coerceAtMost(cy + sphereR * 0.65f)
+                val caustic1 = Offset(
+                    x = cx + (cos(causticAngle1) * sphereR * 0.36f).toFloat(),
+                    y = causticY + (sin(causticAngle1) * sphereR * 0.16f).toFloat()
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            c3.copy(alpha = 0.44f + physics.highEnergy * 0.28f),
+                            c1.copy(alpha = 0.18f),
+                            Color.Transparent
+                        ),
+                        center = caustic1,
+                        radius = sphereR * (0.58f + energy * 0.18f)
+                    ),
+                    radius = sphereR * (0.58f + energy * 0.18f),
+                    center = caustic1
+                )
+                val caustic2 = Offset(
+                    x = cx + (cos(causticAngle2) * sphereR * 0.34f).toFloat(),
+                    y = causticY - sphereR * 0.08f + (sin(causticAngle2) * sphereR * 0.14f).toFloat()
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.22f + physics.speechBlend * 0.20f),
+                            c2.copy(alpha = 0.26f),
+                            Color.Transparent
+                        ),
+                        center = caustic2,
+                        radius = sphereR * (0.48f + physics.midEnergy * 0.18f)
+                    ),
+                    radius = sphereR * (0.48f + physics.midEnergy * 0.18f),
+                    center = caustic2
+                )
+
+                // 3d. Front Liquid Water Body with Glossy Meniscus Shimmer (NO harsh stroked lines!)
+                val frontWaveAmp = sphereR * (0.042f + ripple * 0.105f + physics.highEnergy * 0.04f)
+                buildWaterBodyPath(
+                    path = waterFrontPath,
+                    leftX = leftX,
+                    rightX = rightX,
+                    bottomY = bottomY,
+                    surfaceY = waterSurfaceBaseY + sphereR * 0.055f,
+                    waveAmp = frontWaveAmp,
+                    phase = phase * 1.24f + 2.7f,
+                    freq1 = 6.8f,
+                    freq2 = 11.6f,
+                    tiltSlope = sloshTiltPx
+                )
+                drawPath(
+                    path = waterFrontPath,
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.White.copy(alpha = 0.34f + energy * 0.22f),
+                            0.11f to c3.copy(alpha = 0.56f + energy * 0.18f),
+                            0.38f to c1.copy(alpha = 0.68f + energy * 0.14f),
+                            1.00f to c2.copy(alpha = 0.84f)
+                        ),
+                        startY = waterSurfaceBaseY - frontWaveAmp,
+                        endY = cy + sphereR
+                    )
+                )
+
+                // 3e. Delicate Translucent Rising Micro-Bubbles inside the water volume
+                if (smooth) {
+                    val bubbleSpeed = 0.22f + active * 0.24f + energy * 0.28f
+                    for (b in 0 until 5) {
+                        val seed = b * 0.21f + 0.07f
+                        val life = (t * bubbleSpeed * (0.85f + (b % 3) * 0.18f) + seed) % 1f
+                        val bubbleBottom = cy + sphereR * 0.88f
+                        val bubbleTop = waterSurfaceBaseY + sphereR * 0.08f
+                        val by = bubbleBottom - life * (bubbleBottom - bubbleTop).coerceAtLeast(10f)
+                        val bx = cx + sin(t * (1.3f + b * 0.35f) + b * 1.9f) * sphereR * (0.48f - (b % 2) * 0.14f)
+                        val bRadius = (1.6f + (b % 3) * 0.75f).dp.toPx() * (0.75f + energy * 0.35f)
+                        // Soft fade-in at bottom & dissolve right before surface
+                        val fade = (sin(life * PI.toFloat())).coerceIn(0f, 1f)
+                        val bAlpha = fade * (0.28f + active * 0.24f + energy * 0.20f)
+                        if (by > waterSurfaceBaseY + bRadius) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = bAlpha),
+                                radius = bRadius,
+                                center = Offset(bx, by)
+                            )
+                        }
+                    }
+                }
+
+                // 3f. 3D Spherical Glass Depth Vignette & Bottom Refracted Caustic Light (cached)
+                shaderCache.depthVignetteBrush?.let { vignette ->
+                    drawCircle(
+                        brush = vignette,
+                        radius = sphereR,
+                        center = center
+                    )
+                }
+
+                // Bottom-right concentrated light refraction through water lens
+                val bounceCenter = Offset(cx + sphereR * 0.24f, cy + sphereR * 0.56f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.26f + physics.speechBlend * 0.18f),
+                            c3.copy(alpha = 0.24f + energy * 0.16f),
                             Color.Transparent
                         ),
                         center = bounceCenter,
-                        radius = sphereR * 0.58f
+                        radius = sphereR * 0.54f
                     ),
-                    radius = sphereR * 0.58f,
+                    radius = sphereR * 0.54f,
                     center = bounceCenter
                 )
 
-                // 3e. Curved Upper-Left Liquid Glass Specular Lens Highlight (signature iOS Liquid Glass sheen)
-                val specCenter = Offset(cx - sphereR * 0.26f, cy - sphereR * 0.38f)
+                // Curved Upper-Left Liquid Glass Dome Specular Reflection (cached)
+                shaderCache.domeSpecularBrush?.let { specular ->
+                    drawOval(
+                        brush = specular,
+                        topLeft = Offset(cx - sphereR * 0.66f, cy - sphereR * 0.87f),
+                        size = Size(sphereR * 1.16f, sphereR * 0.58f)
+                    )
+                }
+                // Crisp wet-glass pinpoint catchlight
                 drawOval(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.48f),
-                            Color.White.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        startY = cy - sphereR * 0.88f,
-                        endY = cy - sphereR * 0.08f
-                    ),
-                    topLeft = Offset(cx - sphereR * 0.68f, cy - sphereR * 0.86f),
-                    size = Size(sphereR * 1.18f, sphereR * 0.62f)
-                )
-                // Crisp secondary specular glass glint
-                drawOval(
-                    color = Color.White.copy(alpha = 0.56f),
-                    topLeft = Offset(specCenter.x - sphereR * 0.18f, specCenter.y - sphereR * 0.22f),
-                    size = Size(sphereR * 0.28f, sphereR * 0.13f)
+                    color = Color.White.copy(alpha = 0.58f),
+                    topLeft = Offset(cx - sphereR * 0.44f, cy - sphereR * 0.60f),
+                    size = Size(sphereR * 0.26f, sphereR * 0.12f)
                 )
             }
 
-            // 4. Chromatic Refractive Liquid Glass Rim & Razor Specular Bevel
-            rotate(degrees = swirl * 0.6f, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.White.copy(alpha = 0.52f),
-                            0.22f to c1.copy(alpha = 0.88f),
-                            0.50f to c2.copy(alpha = 0.72f),
-                            0.76f to c3.copy(alpha = 0.82f),
-                            1.00f to Color.White.copy(alpha = 0.52f)
-                        ),
-                        center = center
-                    ),
-                    radius = sphereR,
-                    center = center,
-                    style = Stroke(width = (1.9f + energy * 1.1f).dp.toPx())
-                )
+            // 4. Chromatic Liquid Glass Rim Refraction (cached sweep shader)
+            shaderCache.sweepRimBrush?.let { sweepBrush ->
+                rotate(degrees = swirl * 0.55f, pivot = center) {
+                    drawCircle(
+                        brush = sweepBrush,
+                        radius = sphereR,
+                        center = center,
+                        style = Stroke(width = (1.8f + energy * 0.9f).dp.toPx())
+                    )
+                }
             }
 
-            // Crisp static top-left glass edge catchlight
-            drawArc(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.72f),
-                        Color.White.copy(alpha = 0.06f)
-                    ),
-                    start = Offset(cx - sphereR, cy - sphereR),
-                    end = Offset(cx + sphereR * 0.4f, cy + sphereR * 0.4f)
-                ),
-                startAngle = 195f,
-                sweepAngle = 115f,
-                useCenter = false,
-                topLeft = Offset(cx - sphereR + 1.dp.toPx(), cy - sphereR + 1.dp.toPx()),
-                size = Size((sphereR - 1.dp.toPx()) * 2f, (sphereR - 1.dp.toPx()) * 2f),
-                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-            )
+            // Static crisp upper-left glass rim highlight arc (cached)
+            shaderCache.rimHighlightBrush?.let { rimBrush ->
+                drawArc(
+                    brush = rimBrush,
+                    startAngle = 198f,
+                    sweepAngle = 112f,
+                    useCenter = false,
+                    topLeft = Offset(cx - sphereR + 1.dp.toPx(), cy - sphereR + 1.dp.toPx()),
+                    size = Size((sphereR - 1.dp.toPx()) * 2f, (sphereR - 1.dp.toPx()) * 2f),
+                    style = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
         }
 
         // 5. Direct Tactile Glass Tap Zone + Crisp Translucent Center Icon
@@ -657,12 +887,11 @@ fun SiriLiquidGlassOrb(
                 .testTag(buttonTestTag),
             contentAlignment = Alignment.Center
         ) {
-            // Subtle frosted lens disc behind the Mic / Stop symbol so it stays razor-legible over bright caustics
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
-                    .background(Color(0x52090D18)),
+                    .background(Color(0x4A080C18)),
                 contentAlignment = Alignment.Center
             ) {
                 if (isSaving) {
@@ -678,7 +907,7 @@ fun SiriLiquidGlassOrb(
                             if (!smooth) {
                                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                             } else {
-                                (scaleIn(spring(dampingRatio = 0.68f, stiffness = 480f), initialScale = 0.68f) +
+                                (scaleIn(spring(dampingRatio = 0.68f, stiffness = 460f), initialScale = 0.68f) +
                                     fadeIn(tween(150))) togetherWith
                                     (scaleOut(tween(110), targetScale = 0.68f) + fadeOut(tween(110)))
                             }
@@ -699,18 +928,27 @@ fun SiriLiquidGlassOrb(
 }
 
 /**
- * Sleek glowing rounded progress bar with a subtle GPU-drawn shimmer sheen gliding across
- * the filled progress track while AI summary generation is active so work visibly never stalls.
+ * Creative Liquid-Glow Progress Capsule:
+ * Renders a precision glass track with multi-stop aurora liquid fill, soft travelling specular sheen,
+ * and a luminous breathing spark pearl riding smoothly along the leading tip so progress always
+ * feels alive, refined, and responsive.
  */
 @Composable
 fun ShimmeringSummaryProgressBar(
-    progress: Float,
+    progress: Float?,
+    isIndeterminate: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val smooth = RecruitTapeTokens.prefs.smoothAnimations
+    val context = LocalContext.current
+    val powerSave = remember(context) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+    }
+    val smooth = RecruitTapeTokens.prefs.smoothAnimations && !powerSave
+    val isDark = RecruitTapeTokens.prefs.isDarkTheme
     val colors = RecruitTapeTokens.colors
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val clampedProgress = progress.coerceIn(0.03f, 1f)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.92f else 0.95f)
+    val trackBorderColor = colors.hairlineStrong.copy(alpha = if (isDark) 0.35f else 0.55f)
 
     val shimmerShift = if (smooth) {
         val transition = rememberInfiniteTransition(label = "summaryBarShimmer")
@@ -718,7 +956,7 @@ fun ShimmeringSummaryProgressBar(
             initialValue = -0.35f,
             targetValue = 1.35f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1400, easing = LinearEasing),
+                animation = tween(durationMillis = if (isIndeterminate) 1250 else 1550, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "shimmerX"
@@ -727,24 +965,81 @@ fun ShimmeringSummaryProgressBar(
         remember { mutableStateOf(0.5f) }
     }
 
+    val sparkBreath = if (smooth) {
+        val transition = rememberInfiniteTransition(label = "summarySparkBreath")
+        transition.animateFloat(
+            initialValue = 0.65f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sparkAlpha"
+        )
+    } else {
+        remember { mutableStateOf(0.85f) }
+    }
+
     Canvas(
         modifier = modifier
-            .height(7.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .height(10.dp)
+            .clip(RoundedCornerShape(999.dp))
     ) {
         val corner = CornerRadius(size.height / 2f, size.height / 2f)
-        // Track
+
+        // Recessed capsule track with crisp hairline rim
         drawRoundRect(
             color = trackColor,
             size = size,
             cornerRadius = corner
         )
+        drawRoundRect(
+            color = trackBorderColor,
+            size = size,
+            cornerRadius = corner,
+            style = Stroke(width = 1.dp.toPx())
+        )
 
+        if (isIndeterminate || progress == null) {
+            val pillW = (size.width * 0.34f).coerceAtLeast(size.height * 3f)
+            val travel = size.width + pillW
+            val startX = (shimmerShift.value.coerceIn(-0.35f, 1.35f) + 0.35f) / 1.70f * travel - pillW
+            val clampedStart = startX.coerceIn(0f, size.width)
+            val clampedEnd = (startX + pillW).coerceIn(0f, size.width)
+            val visibleW = (clampedEnd - clampedStart).coerceAtLeast(0f)
+            if (visibleW > 1f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            colors.auroraPrimary.copy(alpha = 0.25f),
+                            colors.auroraPrimary,
+                            colors.auroraSecondary,
+                            colors.auroraTertiary,
+                            colors.auroraPrimary.copy(alpha = 0.25f)
+                        ),
+                        startX = startX,
+                        endX = startX + pillW
+                    ),
+                    topLeft = Offset(clampedStart, 0f),
+                    size = Size(visibleW, size.height),
+                    cornerRadius = corner
+                )
+            }
+            return@Canvas
+        }
+
+        val clampedProgress = progress.coerceIn(0.01f, 1f)
         val fillW = (size.width * clampedProgress).coerceAtLeast(size.height)
+
+        // Multi-stop aurora liquid fill
         val fillBrush = Brush.horizontalGradient(
-            colors = listOf(colors.auroraPrimary, colors.auroraSecondary, colors.auroraPrimary),
+            colors = listOf(
+                colors.auroraPrimary,
+                colors.auroraSecondary,
+                colors.auroraTertiary
+            ),
             startX = 0f,
-            endX = fillW
+            endX = fillW.coerceAtLeast(1f)
         )
         drawRoundRect(
             brush = fillBrush,
@@ -752,9 +1047,24 @@ fun ShimmeringSummaryProgressBar(
             cornerRadius = corner
         )
 
-        if (smooth && fillW > size.height * 2f) {
+        // Upper liquid specular highlight strip
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isDark) 0.34f else 0.42f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = size.height * 0.58f
+            ),
+            size = Size(fillW, size.height * 0.58f),
+            cornerRadius = corner
+        )
+
+        // Smooth travelling liquid sheen wave inside the filled bar
+        if (smooth && fillW > size.height * 1.8f) {
             val sheenCenter = shimmerShift.value * fillW
-            val sheenHalfW = (fillW * 0.34f).coerceAtLeast(24.dp.toPx())
+            val sheenHalfW = (fillW * 0.32f).coerceAtLeast(26.dp.toPx())
             drawRoundRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
@@ -767,6 +1077,30 @@ fun ShimmeringSummaryProgressBar(
                 ),
                 size = Size(fillW, size.height),
                 cornerRadius = corner
+            )
+        }
+
+        // Radiant leading-edge energy spark pearl (keeps eye-tracking alive and fluid)
+        if (clampedProgress < 0.995f) {
+            val tipCenter = Offset((fillW - size.height * 0.5f).coerceAtLeast(size.height * 0.5f), size.height / 2f)
+            val glowRadius = size.height * (1.25f + sparkBreath.value * 0.35f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.85f * sparkBreath.value),
+                        colors.auroraTertiary.copy(alpha = 0.45f * sparkBreath.value),
+                        Color.Transparent
+                    ),
+                    center = tipCenter,
+                    radius = glowRadius
+                ),
+                radius = glowRadius,
+                center = tipCenter
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f),
+                radius = size.height * 0.24f,
+                center = tipCenter
             )
         }
     }
@@ -1173,3 +1507,139 @@ fun MorphingCopyButton(
         }
     }
 }
+
+/**
+ * Minimal Floating Top Processing Pill shown cleanly across tabs whenever transcription or
+ * AI summarization runs in the background. Uses a 48dp accessible hit area wrapping a sleek
+ * 38dp smoked-glass capsule with an animated mini radial progress ring and tabular %.
+ */
+@Composable
+fun FloatingProcessingTopPill(
+    task: ActiveBackgroundTask,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val uiPrefs = RecruitTapeTokens.prefs
+    val colors = RecruitTapeTokens.colors
+    val isDark = uiPrefs.isDarkTheme
+    val smooth = uiPrefs.smoothAnimations
+    val interaction = remember { MutableInteractionSource() }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = (task.progress ?: 0.25f).coerceIn(0.02f, 0.99f),
+        animationSpec = tween(durationMillis = if (smooth) 160 else 0),
+        label = "topPillProgress"
+    )
+    val indeterminateSweepAngle = if (smooth && task.progress == null) {
+        val transition = rememberInfiniteTransition(label = "topPillIndeterminate")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "topPillAngle"
+        )
+    } else {
+        remember { mutableStateOf(-90f) }
+    }
+
+    val pctLabel = task.progress?.let { "${(it * 100f).roundToInt().coerceIn(1, 99)}%" }
+    val actionWord = if (task.isSummarizing) "Summarizing" else "Transcribing"
+    val pillLabel = if (pctLabel != null) "$actionWord · $pctLabel" else "$actionWord…"
+
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .pressScale(interaction, pressedScale = 0.95f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    if (uiPrefs.hapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onClick()
+                }
+            )
+            .testTag("floating_processing_top_pill"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.92f else 0.97f),
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(colors.dockBorderTop, colors.dockBorderBottom)
+                )
+            ),
+            shadowElevation = if (isDark) 12.dp else 8.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .padding(start = 10.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Mini Radial Progress Ring
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val strokePx = 2.2.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(
+                        color = colors.hairlineStrong.copy(alpha = if (isDark) 0.55f else 0.7f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx)
+                    )
+                    val startAngle = if (task.progress == null) indeterminateSweepAngle.value else -90f
+                    val sweep = if (task.progress == null) 110f else (animatedProgress * 360f).coerceAtLeast(14f)
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(colors.auroraPrimary, colors.auroraSecondary, colors.auroraTertiary, colors.auroraPrimary)
+                        ),
+                        startAngle = startAngle,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    drawCircle(
+                        color = colors.studioAccent,
+                        radius = 2.2.dp.toPx(),
+                        center = Offset(size.width / 2f, size.height / 2f)
+                    )
+                }
+
+                Text(
+                    text = pillLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = TelemetryMonoFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "View active processing",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+

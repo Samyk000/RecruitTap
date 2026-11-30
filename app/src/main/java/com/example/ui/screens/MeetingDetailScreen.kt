@@ -45,14 +45,17 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Transcribe
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,7 +65,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -72,13 +74,12 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,8 +95,10 @@ import com.example.audio.PlaybackState
 import com.example.audio.formatDurationClock
 import com.example.data.SpeakerEntity
 import com.example.data.SummaryTemplateEntity
+import com.example.data.SummaryTemplateSeeder
 import com.example.data.TranscriptSegmentEntity
-import com.example.ui.components.AmbientStudioBackground
+import com.example.engine.ModelFitRecommendation
+import com.example.engine.ModelFitTier
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.InlineStatusBanner
@@ -112,6 +115,7 @@ import com.example.ui.viewmodel.MeetingsViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class MeetingDetailTab(val label: String) {
     TRANSCRIPT("Transcript"),
@@ -123,6 +127,7 @@ private enum class MeetingDetailTab(val label: String) {
 fun MeetingDetailScreen(
     viewModel: MeetingsViewModel,
     onBack: (() -> Unit)?,
+    onOpenLocalModelsSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -130,6 +135,7 @@ fun MeetingDetailScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val templates by viewModel.summaryTemplates.collectAsStateWithLifecycle()
     val defaultTemplateId by viewModel.defaultTemplateId.collectAsStateWithLifecycle()
+    val openSummaryTabNonce by viewModel.openSummaryTabNonce.collectAsStateWithLifecycle()
     val meeting = detail.meeting
 
     if (onBack != null) {
@@ -140,7 +146,12 @@ fun MeetingDetailScreen(
         meeting?.let { viewModel.loadAudioForMeeting(it) }
     }
 
-    var activeTab by remember(meeting?.id) { mutableStateOf(MeetingDetailTab.TRANSCRIPT) }
+    var activeTab by rememberSaveable(meeting?.id) { mutableStateOf(MeetingDetailTab.TRANSCRIPT) }
+    LaunchedEffect(openSummaryTabNonce) {
+        if (openSummaryTabNonce > 0) {
+            activeTab = MeetingDetailTab.SUMMARY
+        }
+    }
     var selectedTemplateId by remember(meeting?.id, defaultTemplateId, detail.summary?.templateId) {
         mutableStateOf(detail.summary?.templateId ?: defaultTemplateId)
     }
@@ -339,8 +350,7 @@ fun MeetingDetailScreen(
         )
     }
 
-    AmbientStudioBackground(modifier = modifier, intensity = 0.85f) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
         // Editorial Top Bar
         Row(
             modifier = Modifier
@@ -474,6 +484,12 @@ fun MeetingDetailScreen(
                         viewModel.selectDefaultTemplate(tplId)
                     },
                     onManageTemplates = { showTemplateSheet = true },
+                    onApplyModelFit = { rec ->
+                        viewModel.applyModelFitRecommendation(
+                            recommendation = rec,
+                            onOpenLocalModelsSettings = onOpenLocalModelsSettings
+                        )
+                    },
                     onGenerateSummary = { viewModel.generateSummary(meeting.id, selectedTemplateId) },
                     onCancelSummary = viewModel::cancelSummarization,
                     onDismissSummaryError = viewModel::clearSummaryError,
@@ -497,10 +513,10 @@ fun MeetingDetailScreen(
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Share Meeting Notes"))
                         }
-                    }
+                    },
+                    onTimestampClick = { ms -> viewModel.seekTo(ms, autoPlay = true) }
                 )
             }
-        }
         }
     }
 }
@@ -836,12 +852,14 @@ private fun SummaryTabContent(
     onDismissCopyFeedback: () -> Unit,
     onSelectTemplate: (String) -> Unit,
     onManageTemplates: () -> Unit,
+    onApplyModelFit: (ModelFitRecommendation) -> Unit,
     onGenerateSummary: () -> Unit,
     onCancelSummary: () -> Unit,
     onDismissSummaryError: () -> Unit,
     onGoTranscribeFirst: () -> Unit,
     onCopyNotes: () -> Unit,
-    onShareNotes: () -> Unit
+    onShareNotes: () -> Unit,
+    onTimestampClick: (Long) -> Unit
 ) {
     val activeTemplate = templates.firstOrNull { it.id == selectedTemplateId } ?: templates.firstOrNull()
 
@@ -909,107 +927,241 @@ private fun SummaryTabContent(
             }
         }
 
-        // Template Picker & Generate Control Card
+        // Smart Auto Summary Control Card (with optional collapsible Templates drawer)
         item {
+            val isSmartAuto = selectedTemplateId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID || activeTemplate == null
+            var templatesExpanded by rememberSaveable { mutableStateOf(!isSmartAuto) }
+
             EditorialCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Description,
-                            contentDescription = null,
-                            tint = RecruitTapeTokens.colors.studioAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(text = "Summary Template", style = MaterialTheme.typography.titleSmall)
-                    }
-                    TextButton(
-                        onClick = onManageTemplates,
-                        modifier = Modifier.testTag("manage_templates_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Edit / New")
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = RecruitTapeTokens.colors.studioAccentContainer,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isSmartAuto) Icons.Default.AutoAwesome else Icons.Outlined.Description,
+                                    contentDescription = null,
+                                    tint = RecruitTapeTokens.colors.studioAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (isSmartAuto) "Smart Auto Summary" else activeTemplate!!.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isSmartAuto) "No template needed" else "Template active",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RecruitTapeTokens.colors.studioAccent
+                            )
+                        }
+                    }
+
+                    // Compact toggle chip to reveal optional templates cleanly
+                    val toggleInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (templatesExpanded || !isSmartAuto) {
+                            RecruitTapeTokens.colors.studioAccentContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (templatesExpanded || !isSmartAuto) {
+                                RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.5f)
+                            } else {
+                                RecruitTapeTokens.colors.hairlineStrong
+                            }
+                        ),
+                        interactionSource = toggleInteraction,
+                        onClick = { templatesExpanded = !templatesExpanded },
+                        modifier = Modifier
+                            .height(36.dp)
+                            .pressScale(toggleInteraction)
+                            .testTag("toggle_templates_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = null,
+                                tint = if (templatesExpanded || !isSmartAuto) {
+                                    RecruitTapeTokens.colors.studioAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (templatesExpanded) "Hide Templates" else "Templates",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (templatesExpanded || !isSmartAuto) {
+                                    RecruitTapeTokens.colors.studioAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                }
+                            )
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
-                // 3 templates per row, wrapping cleanly onto the next line for 4+ custom templates
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Text(
+                    text = if (isSmartAuto) {
+                        "Automatically organizes what each speaker discussed, identifies the Hiring Manager answering questions, and pairs every Q&A with tappable timestamps."
+                    } else {
+                        activeTemplate!!.description
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Collapsible Optional Templates Picker
+                AnimatedVisibility(
+                    visible = templatesExpanded,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
                 ) {
-                    templates.chunked(3).forEach { rowTemplates ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                        Spacer(Modifier.height(2.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            rowTemplates.forEach { tpl ->
-                                val isSelected = tpl.id == selectedTemplateId
-                                val interaction = remember { MutableInteractionSource() }
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
-                                        .pressScale(interaction)
-                                        .testTag("summary_template_chip_${tpl.id}"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSelected) {
-                                        RecruitTapeTokens.colors.studioAccentContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.background
-                                    },
-                                    border = BorderStroke(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) {
-                                            RecruitTapeTokens.colors.studioAccent
-                                        } else {
-                                            RecruitTapeTokens.colors.hairlineStrong
-                                        }
-                                    ),
-                                    interactionSource = interaction,
-                                    onClick = { onSelectTemplate(tpl.id) }
+                            Text(
+                                text = "MODE OR OPTIONAL TEMPLATE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = onManageTemplates,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("manage_templates_button")
+                            ) {
+                                Text("Edit / New", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        // Smart Auto chip + all built-in/custom templates in a clean 2-column grid
+                        val modeOptions = buildList<Pair<String, String>> {
+                            add(SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID to "Smart Auto")
+                            templates.forEach { add(it.id to it.title) }
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            modeOptions.chunked(2).forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = tpl.title,
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontSize = 11.5.sp,
-                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                            ),
+                                    rowItems.forEach { (optionId, optionTitle) ->
+                                        val isSelected = optionId == selectedTemplateId ||
+                                            (optionId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID && isSmartAuto)
+                                        val interaction = remember { MutableInteractionSource() }
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .pressScale(interaction)
+                                                .testTag("summary_template_chip_$optionId"),
+                                            shape = RoundedCornerShape(12.dp),
                                             color = if (isSelected) {
-                                                RecruitTapeTokens.colors.studioAccent
+                                                RecruitTapeTokens.colors.studioAccentContainer
                                             } else {
-                                                MaterialTheme.colorScheme.onBackground
+                                                MaterialTheme.colorScheme.background
                                             },
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) {
+                                                    RecruitTapeTokens.colors.studioAccent
+                                                } else {
+                                                    RecruitTapeTokens.colors.hairlineStrong
+                                                }
+                                            ),
+                                            interactionSource = interaction,
+                                            onClick = { onSelectTemplate(optionId) }
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            ) {
+                                                if (optionId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = if (isSelected) {
+                                                            RecruitTapeTokens.colors.studioAccent
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Spacer(Modifier.width(5.dp))
+                                                }
+                                                Text(
+                                                    text = optionTitle,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                    ),
+                                                    color = if (isSelected) {
+                                                        RecruitTapeTokens.colors.studioAccent
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onBackground
+                                                    },
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (rowItems.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
-                            }
-                            repeat(3 - rowTemplates.size) {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
 
-                if (activeTemplate != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = activeTemplate.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                // Compact duration-based Model Fit badge + one-tap switch (once transcribed)
+                val modelFit = detail.modelFit
+                if (modelFit != null && !detail.isSummarizing) {
+                    Spacer(Modifier.height(10.dp))
+                    CompactModelFitBadge(
+                        recommendation = modelFit,
+                        onActionClick = { onApplyModelFit(modelFit) }
                     )
                 }
 
@@ -1028,25 +1180,26 @@ private fun SummaryTabContent(
                     }
 
                     detail.isSummarizing -> {
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = detail.summaryProgress.coerceIn(0.03f, 1.0f),
-                            animationSpec = tween(durationMillis = 320),
-                            label = "summaryLinearProgress"
+                        val rawProgress = detail.summaryProgress.coerceIn(0.01f, 0.99f)
+                        val animatedBarProgress by animateFloatAsState(
+                            targetValue = rawProgress,
+                            animationSpec = tween(durationMillis = 140),
+                            label = "summarySyncedBarProgress"
                         )
-                        val percent = (animatedProgress * 100).toInt().coerceIn(1, 99)
-                        val etaText = detail.summaryEtaSeconds?.let { sec ->
+                        val exactPercent = (animatedBarProgress * 100f).roundToInt().coerceIn(1, 99)
+                        val etaPart = detail.summaryEtaSeconds?.let { sec ->
                             when {
                                 sec <= 1 -> "~1s left"
                                 sec < 60 -> "~${sec}s left"
                                 else -> "~${sec / 60}m ${sec % 60}s left"
                             }
-                        } ?: "estimating…"
+                        }
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("summary_progress_panel"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1054,19 +1207,31 @@ private fun SummaryTabContent(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = detail.summaryStatusMessage ?: "Generating summary…",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    text = detail.summaryStatusMessage ?: "Reading transcript…",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "$percent% · $etaText",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
-                                    color = RecruitTapeTokens.colors.studioAccent
-                                )
+                                Spacer(Modifier.width(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = RecruitTapeTokens.colors.studioAccentContainer,
+                                    border = BorderStroke(1.dp, RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.35f)),
+                                    modifier = Modifier.testTag("summary_progress_readout")
+                                ) {
+                                    Text(
+                                        text = if (etaPart != null) "$exactPercent% · $etaPart" else "$exactPercent%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = TelemetryMonoFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = RecruitTapeTokens.colors.studioAccent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1074,7 +1239,8 @@ private fun SummaryTabContent(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 ShimmeringSummaryProgressBar(
-                                    progress = animatedProgress,
+                                    progress = animatedBarProgress,
+                                    isIndeterminate = false,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("summary_progress_bar")
@@ -1104,103 +1270,281 @@ private fun SummaryTabContent(
                         ) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (detail.summary == null) "Generate Summary" else "Regenerate with Template")
+                            val btnText = when {
+                                detail.summary == null && isSmartAuto -> "Generate Smart Summary"
+                                detail.summary == null -> "Generate Summary"
+                                isSmartAuto -> "Regenerate Smart Summary"
+                                else -> "Regenerate with Template"
+                            }
+                            Text(btnText)
                         }
                     }
                 }
             }
         }
 
-        // Live Streaming Formatted Markdown Preview while generating
-        if (detail.isSummarizing && detail.streamingSummaryMarkdown.isNotBlank()) {
-            item(key = "streaming_summary_preview") {
-                EditorialCard(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    borderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.35f)
-                ) {
-                    EditorialBadge(
-                        label = "WRITING LIVE…",
-                        contentColor = RecruitTapeTokens.colors.studioAccent,
-                        containerColor = RecruitTapeTokens.colors.studioAccentContainer,
-                        mono = true
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    MarkdownSummaryView(markdown = detail.streamingSummaryMarkdown)
-                }
-            }
-        }
-
-        // Rendered Meetily-Style Structured Notes Sheet
-        val summary = detail.summary
-        if (summary != null && !(detail.isSummarizing && detail.streamingSummaryMarkdown.isNotBlank())) {
-            item {
-                EditorialCard(containerColor = MaterialTheme.colorScheme.surface) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        EditorialBadge(
-                            label = summary.templateTitle.uppercase(),
-                            contentColor = RecruitTapeTokens.colors.addedInk,
-                            containerColor = RecruitTapeTokens.colors.addedContainer,
-                            mono = true
-                        )
-                        EditorialBadge(
-                            label = summary.modelUsed,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            mono = true
-                        )
+        // Clean complete-reveal area: quiet note while generating -> full polished Meetily-style summary card at 100%
+        item(key = "summary_content_stage") {
+            val smooth = RecruitTapeTokens.prefs.smoothAnimations
+            AnimatedContent(
+                targetState = Triple(detail.isSummarizing, detail.summary, detail.transcript.isNotEmpty()),
+                transitionSpec = {
+                    if (!smooth) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(150))
                     }
-
-                    Spacer(Modifier.height(14.dp))
-                    MarkdownSummaryView(markdown = summary.markdownContent)
-
-                    Spacer(Modifier.height(18.dp))
-                    HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
-                    Spacer(Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        MorphingCopyButton(
-                            onCopy = onCopyNotes,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("copy_summary_button")
-                        )
-                        Button(
-                            onClick = onShareNotes,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .testTag("share_summary_button")
+                },
+                label = "summaryCompleteReveal"
+            ) { (isSummarizing, summary, hasTranscript) ->
+                when {
+                    isSummarizing -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surface.copy(
+                                alpha = if (RecruitTapeTokens.prefs.isDarkTheme) 0.56f else 0.85f
+                            ),
+                            border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline)
                         ) {
-                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share / Export")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = RecruitTapeTokens.colors.studioAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Reading your transcript and formatting clean structured notes—your summary will appear here once ready.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
-                }
-            }
-        } else if (detail.transcript.isNotEmpty() && !detail.isSummarizing) {
-            item {
-                EditorialCard {
-                    Text(
-                        text = "Ready to condense this conversation",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Tap Generate Summary above to turn the multi-speaker transcript into clean section-wise notes—capturing every question, follow-up, and manager clarification so you can update your JD manually.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                    summary != null -> {
+                        EditorialCard(containerColor = MaterialTheme.colorScheme.surface) {
+                            // Meetily-inspired top metadata & quick-action toolbar
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    EditorialBadge(
+                                        label = summary.templateTitle.uppercase(),
+                                        contentColor = RecruitTapeTokens.colors.addedInk,
+                                        containerColor = RecruitTapeTokens.colors.addedContainer,
+                                        mono = true
+                                    )
+                                    EditorialBadge(
+                                        label = summary.modelUsed,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        mono = true
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = onCopyNotes,
+                                        modifier = Modifier.testTag("top_copy_summary_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ContentCopy,
+                                            contentDescription = "Copy summary",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onShareNotes,
+                                        modifier = Modifier.testTag("top_share_summary_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Share,
+                                            contentDescription = "Share summary",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            val hasTimestamps = remember(summary.markdownContent) {
+                                Regex("""\[\d{1,2}:\d{2}(?::\d{2})?]""").containsMatchIn(summary.markdownContent)
+                            }
+                            if (hasTimestamps) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = RecruitTapeTokens.colors.studioAccent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Tap any timestamp to jump straight to that moment",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+                            MarkdownSummaryView(
+                                markdown = summary.markdownContent,
+                                onTimestampClick = onTimestampClick
+                            )
+
+                            Spacer(Modifier.height(18.dp))
+                            HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                            Spacer(Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MorphingCopyButton(
+                                    onCopy = onCopyNotes,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("copy_summary_button")
+                                )
+                                Button(
+                                    onClick = onShareNotes,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .testTag("share_summary_button")
+                                ) {
+                                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share / Export")
+                                }
+                            }
+                        }
+                    }
+
+                    hasTranscript -> {
+                        EditorialCard {
+                            Text(
+                                text = "Ready to summarize",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Tap Generate Summary above to turn this transcript into clean, structured notes using your chosen template.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Spacer(Modifier.height(1.dp))
+                    }
                 }
             }
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun CompactModelFitBadge(
+    recommendation: ModelFitRecommendation,
+    onActionClick: () -> Unit
+) {
+    val colors = RecruitTapeTokens.colors
+    val isOptimal = recommendation.tier == ModelFitTier.OPTIMAL
+    val tint = if (isOptimal) colors.addedInk else colors.modifiedInk
+    val container = if (isOptimal) {
+        colors.addedContainer.copy(alpha = 0.65f)
+    } else {
+        colors.modifiedContainer.copy(alpha = 0.80f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = container,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.34f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("model_fit_suggestion_badge")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (isOptimal) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = recommendation.badgeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = TelemetryMonoFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = tint
+                )
+                Text(
+                    text = recommendation.detailMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            if (!recommendation.actionLabel.isNullOrBlank()) {
+                Surface(
+                    shape = CircleShape,
+                    color = tint,
+                    onClick = onActionClick,
+                    modifier = Modifier.testTag("model_fit_switch_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SwapHoriz,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = recommendation.actionLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.surface,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }

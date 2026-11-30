@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +25,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -46,9 +49,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,7 +62,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.formatDurationClock
 import com.example.data.MeetingEntity
 import com.example.data.MeetingProcessingState
-import com.example.ui.components.AmbientStudioBackground
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
@@ -74,6 +78,7 @@ fun MeetingsScreen(
     viewModel: MeetingsViewModel,
     isExpandedWidth: Boolean,
     onNavigateToRecord: () -> Unit,
+    onOpenLocalModelsSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val meetings by viewModel.meetings.collectAsStateWithLifecycle()
@@ -81,7 +86,7 @@ fun MeetingsScreen(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedMeetingId by viewModel.selectedMeetingId.collectAsStateWithLifecycle()
 
-    var filterMode by remember { mutableStateOf("ALL") }
+    var filterMode by rememberSaveable { mutableStateOf("ALL") }
     var pendingDelete by remember { mutableStateOf<MeetingEntity?>(null) }
 
     val filteredMeetings = remember(meetings, summarizedIds, filterMode) {
@@ -122,8 +127,7 @@ fun MeetingsScreen(
     val smoothAnimations = RecruitTapeTokens.prefs.smoothAnimations
 
     val listPane: @Composable (Modifier) -> Unit = { paneMod ->
-        AmbientStudioBackground(modifier = paneMod) {
-            Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = paneMod.fillMaxSize()) {
             EditorialMasthead(
                 eyebrow = "MEETING ARCHIVE · ${meetings.size} RECORDINGS",
                 title = "Meetings"
@@ -216,7 +220,7 @@ fun MeetingsScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filteredMeetings, key = { it.id }) { meeting ->
@@ -225,12 +229,12 @@ fun MeetingsScreen(
                             hasSummary = meeting.id in summarizedIds,
                             isSelected = meeting.id == selectedMeetingId,
                             onClick = { viewModel.selectMeeting(meeting.id) },
-                            onDelete = { pendingDelete = meeting }
+                            onDelete = { pendingDelete = meeting },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
             }
-        }
         }
     }
 
@@ -242,7 +246,8 @@ fun MeetingsScreen(
                 if (selectedMeetingId != null) {
                     MeetingDetailScreen(
                         viewModel = viewModel,
-                        onBack = null
+                        onBack = null,
+                        onOpenLocalModelsSettings = onOpenLocalModelsSettings
                     )
                 } else {
                     Box(
@@ -292,6 +297,7 @@ fun MeetingsScreen(
                 MeetingDetailScreen(
                     viewModel = viewModel,
                     onBack = { viewModel.selectMeeting(null) },
+                    onOpenLocalModelsSettings = onOpenLocalModelsSettings,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -307,7 +313,8 @@ private fun MeetingArchiveCard(
     hasSummary: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val dateLabel = remember(meeting.createdAt) {
         SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault()).format(Date(meeting.createdAt))
@@ -346,14 +353,14 @@ private fun MeetingArchiveCard(
     val isDark = RecruitTapeTokens.prefs.isDarkTheme
     val colors = RecruitTapeTokens.colors
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .pressScale(cardInteraction, pressedScale = 0.98f)
             .testTag("meeting_card_${meeting.id}"),
         shape = MaterialTheme.shapes.medium,
         color = when {
             isSelected -> MaterialTheme.colorScheme.primaryContainer
-            isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+            isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
             else -> MaterialTheme.colorScheme.surface
         },
         border = if (isSelected) {
@@ -368,57 +375,75 @@ private fun MeetingArchiveCard(
         interactionSource = cardInteraction,
         onClick = onClick
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = meeting.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = dateLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(40.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(start = 10.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Subtle left-edge status accent rail for instant visual scanning
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 2.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(statusFg.copy(alpha = if (isSelected) 0.95f else 0.72f))
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Delete meeting",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = meeting.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = dateLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Delete meeting",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EditorialBadge(
+                        label = statusLabel,
+                        contentColor = statusFg,
+                        containerColor = statusBg,
+                        mono = true
+                    )
+                    EditorialBadge(
+                        label = formatDurationClock(meeting.durationMs),
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        mono = true
                     )
                 }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                EditorialBadge(
-                    label = statusLabel,
-                    contentColor = statusFg,
-                    containerColor = statusBg,
-                    mono = true
-                )
-                EditorialBadge(
-                    label = formatDurationClock(meeting.durationMs),
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    mono = true
-                )
             }
         }
     }

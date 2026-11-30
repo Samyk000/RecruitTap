@@ -199,15 +199,20 @@ class ModelsViewModel(
     ) {
         val cleanTitle = title.trim()
         val cleanSections = markdownSections.trim()
-        if (cleanTitle.isEmpty() || cleanSections.isEmpty()) return
+        if (cleanTitle.isEmpty()) return
         val targetId = existingId?.takeIf { it.isNotBlank() }
             ?: "tpl_custom_${UUID.randomUUID().toString().take(8)}"
+        val defaultDesc = if (cleanSections.isEmpty()) {
+            "Flexible general-purpose summary."
+        } else {
+            "Custom summary template."
+        }
         viewModelScope.launch {
             repository.saveCustomTemplate(
                 SummaryTemplateEntity(
                     id = targetId,
                     title = cleanTitle,
-                    description = description.trim().ifEmpty { "Custom meeting summary template." },
+                    description = description.trim().ifEmpty { defaultDesc },
                     markdownSections = cleanSections,
                     isBuiltIn = false,
                     updatedAt = System.currentTimeMillis()

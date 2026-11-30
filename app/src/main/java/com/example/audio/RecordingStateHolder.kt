@@ -24,12 +24,14 @@ data class LiveAudioLevel(
     val highBand: Float = 0f
 )
 
+@Immutable
 data class LiveTranscriptEntry(
     val id: Long,
     val timestampMs: Long,
     val text: String
 )
 
+@Immutable
 data class RecordingTelemetry(
     val phase: RecordingPhase = RecordingPhase.IDLE,
     val title: String = "",
@@ -52,6 +54,7 @@ data class RecordingTelemetry(
     val internalAudioActive: Boolean = false,
     val captureNotice: String? = null,
     val liveTranscriptLines: List<LiveTranscriptEntry> = emptyList(),
+    val liveDraftText: String = "",
     val liveTranscriptStatus: String? = null,
     val linkedJdId: Long? = null,
     val lastSavedMeetingId: Long? = null,
@@ -81,18 +84,30 @@ object RecordingStateHolder {
         _telemetry.update(transform)
     }
 
-    fun appendLiveTranscript(entry: LiveTranscriptEntry) {
+    fun updateLiveDraft(draftText: String) {
+        _telemetry.update { state ->
+            if (state.liveDraftText == draftText) state else state.copy(liveDraftText = draftText)
+        }
+    }
+
+    fun commitLiveTranscript(entry: LiveTranscriptEntry) {
         _telemetry.update { state ->
             state.copy(
-                liveTranscriptLines = (state.liveTranscriptLines + entry).takeLast(120)
+                liveTranscriptLines = (state.liveTranscriptLines + entry).takeLast(160),
+                liveDraftText = ""
             )
         }
+    }
+
+    fun appendLiveTranscript(entry: LiveTranscriptEntry) {
+        commitLiveTranscript(entry)
     }
 
     fun clearLiveTranscript() {
         _telemetry.update {
             it.copy(
                 liveTranscriptLines = emptyList(),
+                liveDraftText = "",
                 liveTranscriptStatus = null
             )
         }

@@ -85,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,7 +119,7 @@ import com.example.data.ReadingTextScale
 import com.example.engine.DeviceHardwareProfile
 import com.example.engine.HardwareInspector
 import com.example.engine.ModelCompatibility
-import com.example.ui.components.AmbientStudioBackground
+import com.example.engine.ModelFitAdvisor
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
@@ -143,6 +144,7 @@ private enum class SettingsTab(val label: String) {
 @Composable
 fun ModelsScreen(
     viewModel: ModelsViewModel,
+    openLocalModelsSignal: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -152,7 +154,12 @@ fun ModelsScreen(
     val hardware by viewModel.hardwareProfile.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableStateOf(SettingsTab.ACTIVE_SETUP) }
+    var selectedTab by rememberSaveable { mutableStateOf(SettingsTab.ACTIVE_SETUP) }
+    LaunchedEffect(openLocalModelsSignal) {
+        if (openLocalModelsSignal > 0) {
+            selectedTab = SettingsTab.LOCAL_MODELS
+        }
+    }
     var pendingDownloadModel by remember { mutableStateOf<LocalModelEntity?>(null) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
 
@@ -224,8 +231,7 @@ fun ModelsScreen(
             ?: ""
     }
 
-    AmbientStudioBackground(modifier = modifier) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
             EditorialMasthead(
             eyebrow = "MODELS & ENGINE SETTINGS · v${BuildConfig.VERSION_NAME}",
             title = "Settings",
@@ -383,7 +389,6 @@ fun ModelsScreen(
                     onToggleSmoothAnimations = viewModel::setSmoothAnimations
                 )
             }
-        }
         }
     }
 
@@ -1253,6 +1258,29 @@ private fun ModelCatalogCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        val capacityHint = remember(model.id, model.kind, model.name) {
+            ModelFitAdvisor.capacityHintForLocalLlm(model)
+        }
+        if (capacityHint != null) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Psychology,
+                    contentDescription = null,
+                    tint = RecruitTapeTokens.colors.studioAccent,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = capacityHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
 
         Spacer(Modifier.height(10.dp))
         FlowRow(

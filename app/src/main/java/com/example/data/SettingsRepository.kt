@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.compose.runtime.Immutable
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -50,6 +51,7 @@ enum class ReadingTextScale(val label: String, val scaleFactor: Float) {
     LARGE("Large", 1.12f)
 }
 
+@Immutable
 data class AppSettings(
     val archiveFormat: String = AudioArchiveFormat.M4A_AAC,
     val vadThresholdDb: Float = -35f,
@@ -344,4 +346,50 @@ class SettingsRepository(private val context: Context) {
             it[Keys.BYO_LLM_CONFIGURED] = false
         }
     }
+
+    suspend fun getModelSpeedCalibration(modelBucket: String): ModelSpeedCalibration {
+        val prefs = context.settingsDataStore.data.first()
+        val prefillKey = floatPreferencesKey("speed_prefill_$modelBucket")
+        val decodeKey = floatPreferencesKey("speed_decode_$modelBucket")
+        val defaults = defaultSpeedForBucket(modelBucket)
+        val prefill = prefs[prefillKey]?.takeIf { it in 4f..1200f } ?: defaults.prefillTokensPerSec
+        val decode = prefs[decodeKey]?.takeIf { it in 6f..1200f } ?: defaults.decodeCharsPerSec
+        return ModelSpeedCalibration(
+            prefillTokensPerSec = prefill,
+            decodeCharsPerSec = decode
+        )
+    }
+
+    suspend fun recordModelSpeedSample(
+        modelBucket: String,
+        observedPrefillTokensPerSec: Float?,
+        observedDecodeCharsPerSec: Float?
+    ) {
+        val prefillKey = floatPreferencesKey("speed_prefill_$modelBucket")
+        val decodeKey = floatPreferencesKey("speed_decode_$modelBucket")
+        val defaults = defaultSpeedForBucket(modelBucket)
+        context.settingsDataStore.edit { prefs ->
+            if (observedPrefillTokensPerSec != null && observedPrefillTokensPerSec in 4f..1200f) {
+                val prev = prefs[prefillKey]?.takeIf { it in 4f..1200f } ?: defaults.prefillTokensPerSec
+                prefs[prefillKey] = (prev * 0.55f + observedPrefillTokensPerSec * 0.45f).coerceIn(4f, 1200f)
+            }
+            if (observedDecodeCharsPerSec != null && observedDecodeCharsPerSec in 6f..1200f) {
+                val prev = prefs[decodeKey]?.takeIf { it in 6f..1200f } ?: defaults.decodeCharsPerSec
+                prefs[decodeKey] = (prev * 0.55f + observedDecodeCharsPerSec * 0.45f).coerceIn(6f, 1200f)
+            }
+        }
+    }
+
+    private fun defaultSpeedForBucket(modelBucket: String): ModelSpeedCalibration = when (modelBucket) {
+        "cloud" -> ModelSpeedCalibration(prefillTokensPerSec = 550f, decodeCharsPerSec = 180f)
+        "small_2b" -> ModelSpeedCalibration(prefillTokensPerSec = 85f, decodeCharsPerSec = 52f)
+        "mid_3b" -> ModelSpeedCalibration(prefillTokensPerSec = 60f, decodeCharsPerSec = 38f)
+        else -> ModelSpeedCalibration(prefillTokensPerSec = 42f, decodeCharsPerSec = 28f) // large_4b
+    }
 }
+
+data class ModelSpeedCalibration(
+    val prefillTokensPerSec: Float,
+    val decodeCharsPerSec: Float
+)
+

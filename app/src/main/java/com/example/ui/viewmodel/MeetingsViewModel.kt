@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -7,6 +9,7 @@ import com.example.AppContainer
 import com.example.audio.AudioPlaybackController
 import com.example.audio.PlaybackState
 import com.example.audio.formatDurationClock
+import com.example.data.InferenceEngineMode
 import com.example.data.MeetingEntity
 import com.example.data.MeetingSummaryEntity
 import com.example.data.RecruitTapeRepository
@@ -18,7 +21,11 @@ import com.example.data.TranscriptSegmentEntity
 import com.example.data.VadSegmentEntity
 import com.example.engine.MeetingProcessor
 import com.example.engine.MeetingSummaryEngine
+import com.example.engine.ModelFitAdvisor
+import com.example.engine.ModelFitRecommendation
+import com.example.engine.ProcessingNotificationHelper
 import com.example.engine.SummaryProgressUpdate
+import com.example.engine.SummaryStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -38,32 +45,47 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+@Immutable
 data class MeetingDetailState(
     val meeting: MeetingEntity? = null,
     val vadSegments: List<VadSegmentEntity> = emptyList(),
     val speakers: List<SpeakerEntity> = emptyList(),
     val transcript: List<TranscriptSegmentEntity> = emptyList(),
     val summary: MeetingSummaryEntity? = null,
+    val modelFit: ModelFitRecommendation? = null,
     val isProcessing: Boolean = false,
     val liveStatusMessage: String? = null,
     val isSummarizing: Boolean = false,
+    val summaryStage: SummaryStage? = null,
     val summaryStatusMessage: String? = null,
+    val summaryElapsedSeconds: Int = 0,
     val summaryProgress: Float = 0f,
     val summaryEtaSeconds: Int? = null,
-    val streamingSummaryMarkdown: String = "",
     val summaryNotice: String? = null,
     val summaryError: String? = null
 )
 
+@Immutable
+data class ActiveBackgroundTask(
+    val meetingId: Long,
+    val meetingTitle: String,
+    val isSummarizing: Boolean,
+    val statusLabel: String,
+    val progress: Float?,
+    val etaSeconds: Int?
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeetingsViewModel(
+    appContext: Context,
     private val repository: RecruitTapeRepository,
     private val settingsRepository: SettingsRepository,
     private val meetingProcessor: MeetingProcessor,
     private val meetingSummaryEngine: MeetingSummaryEngine
 ) : ViewModel() {
 
-    private val playbackController = AudioPlaybackController(viewModelScope)
+    private val playbackController = AudioPlaybackController(appContext, viewModelScope)
+    private val notificationHelper = ProcessingNotificationHelper(appContext)
     val playbackState: StateFlow<PlaybackState> = playbackController.state
 
     private val _searchQuery = MutableStateFlow("")
@@ -72,8 +94,12 @@ class MeetingsViewModel(
     private val _selectedMeetingId = MutableStateFlow<Long?>(null)
     val selectedMeetingId: StateFlow<Long?> = _selectedMeetingId.asStateFlow()
 
+    private val _openSummaryTabNonce = MutableStateFlow(0)
+    val openSummaryTabNonce: StateFlow<Int> = _openSummaryTabNonce.asStateFlow()
+
     private val _processingMeetingId = MutableStateFlow<Long?>(null)
     private val _liveStatusMessage = MutableStateFlow<String?>(null)
+    private val _processingProgress = MutableStateFlow<Float?>(null)
     private var processingJob: Job? = null
 
     private val _summarizingMeetingId = MutableStateFlow<Long?>(null)
@@ -138,6 +164,62 @@ class MeetingsViewModel(
         SummaryUiOverlay(sId, update, notice, err)
     }
 
+    private val modelContextFlow = combine(
+        settingsRepository.settingsFlow,
+        repository.localModels
+    ) { settings, models -> settings to models }
+
+    /**
+     * Global lightweight task state consumed by the root Floating Top Processing Pill so users
+     * can see live progress cleanly across every tab when multitasking.
+     */
+    val activeBackgroundTask: StateFlow<ActiveBackgroundTask?> = combine(
+        _summarizingMeetingId,
+        _summaryProgressUpdate,
+        _processingMeetingId,
+        _liveStatusMessage,
+        _processingProgress,
+        repository.meetings
+    ) { values ->
+        val sumId = values[0] as Long?
+        val sumUpdate = values[1] as SummaryProgressUpdate?
+        val procId = values[2] as Long?
+        val procMsg = values[3] as String?
+        val procProg = values[4] as Float?
+        @Suppress("UNCHECKED_CAST")
+        val allMeetings = values[5] as List<MeetingEntity>
+
+        when {
+            sumId != null -> {
+                val title = allMeetings.firstOrNull { it.id == sumId }?.title ?: "Meeting"
+                ActiveBackgroundTask(
+                    meetingId = sumId,
+                    meetingTitle = title,
+                    isSummarizing = true,
+                    statusLabel = sumUpdate?.phaseLabel ?: "Summarizing…",
+                    progress = (sumUpdate?.progress ?: 0.02f).coerceIn(0.01f, 0.99f),
+                    etaSeconds = sumUpdate?.estimatedRemainingSec
+                )
+            }
+            procId != null -> {
+                val title = allMeetings.firstOrNull { it.id == procId }?.title ?: "Meeting"
+                ActiveBackgroundTask(
+                    meetingId = procId,
+                    meetingTitle = title,
+                    isSummarizing = false,
+                    statusLabel = procMsg ?: "Transcribing…",
+                    progress = procProg,
+                    etaSeconds = null
+                )
+            }
+            else -> null
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
+
     val detailState: StateFlow<MeetingDetailState> = _selectedMeetingId.flatMapLatest { id ->
         if (id == null) {
             flowOf(MeetingDetailState())
@@ -157,18 +239,29 @@ class MeetingsViewModel(
                     summary = summary
                 )
             }
-            combine(coreFlow, processingStateFlow, summaryProgressFlow) { base, procPair, sumOverlay ->
+            combine(coreFlow, processingStateFlow, summaryProgressFlow, modelContextFlow) { base, procPair, sumOverlay, modelCtx ->
                 val isProc = procPair.first == id
                 val isSum = sumOverlay.meetingId == id
                 val update = if (isSum) sumOverlay.progress else null
+                val (settings, allModels) = modelCtx
+                val modelFit = base.meeting?.let { mtg ->
+                    ModelFitAdvisor.evaluate(
+                        durationMs = mtg.durationMs,
+                        transcript = base.transcript,
+                        settings = settings,
+                        allModels = allModels
+                    )
+                }
                 base.copy(
+                    modelFit = modelFit,
                     isProcessing = isProc,
                     liveStatusMessage = if (isProc) procPair.second else base.meeting?.processingMessage,
                     isSummarizing = isSum,
+                    summaryStage = update?.stage,
                     summaryStatusMessage = update?.phaseLabel,
-                    summaryProgress = update?.progress ?: 0f,
+                    summaryElapsedSeconds = update?.elapsedSec ?: 0,
+                    summaryProgress = update?.progress ?: 0.02f,
                     summaryEtaSeconds = update?.estimatedRemainingSec,
-                    streamingSummaryMarkdown = update?.partialMarkdown.orEmpty(),
                     summaryNotice = sumOverlay.notice,
                     summaryError = sumOverlay.error
                 )
@@ -192,6 +285,13 @@ class MeetingsViewModel(
         }
     }
 
+    fun openMeeting(meetingId: Long, openSummaryTab: Boolean) {
+        selectMeeting(meetingId)
+        if (openSummaryTab) {
+            _openSummaryTabNonce.value = _openSummaryTabNonce.value + 1
+        }
+    }
+
     fun loadAudioForMeeting(meeting: MeetingEntity) {
         playbackController.loadFile(meeting.archiveFilePath)
     }
@@ -204,16 +304,50 @@ class MeetingsViewModel(
         if (_processingMeetingId.value != null) return
         _processingMeetingId.value = meetingId
         _liveStatusMessage.value = "Preparing transcription…"
+        _processingProgress.value = 0.04f
         processingJob = viewModelScope.launch {
+            val meetingTitle = runCatching { repository.getMeetingById(meetingId)?.title }.getOrNull() ?: "Meeting"
+            notificationHelper.showProgress(
+                meetingId = meetingId,
+                meetingTitle = meetingTitle,
+                taskHeadline = "Transcribing",
+                statusText = "Preparing transcription…",
+                progressPercent = 4,
+                openSummaryTab = false,
+                force = true
+            )
             try {
-                meetingProcessor.processMeeting(meetingId) { status ->
+                val result = meetingProcessor.processMeeting(meetingId) { status ->
                     _liveStatusMessage.value = status
+                    val parsedProgress = parseTranscriptionProgress(status)
+                    _processingProgress.value = parsedProgress
+                    notificationHelper.showProgress(
+                        meetingId = meetingId,
+                        meetingTitle = meetingTitle,
+                        taskHeadline = "Transcribing",
+                        statusText = status,
+                        progressPercent = parsedProgress?.let { (it * 100f).toInt().coerceIn(2, 98) },
+                        openSummaryTab = false
+                    )
+                }
+                if (result.isSuccess) {
+                    notificationHelper.showCompleted(
+                        meetingId = meetingId,
+                        meetingTitle = meetingTitle,
+                        headline = "Transcript ready",
+                        detail = "Tap to view speakers and generate your Smart Auto summary.",
+                        openSummaryTab = false
+                    )
+                } else {
+                    notificationHelper.dismissProgress()
                 }
             } catch (ce: CancellationException) {
+                notificationHelper.dismissProgress()
                 throw ce
             } finally {
                 _processingMeetingId.value = null
                 _liveStatusMessage.value = null
+                _processingProgress.value = null
             }
         }
     }
@@ -221,6 +355,7 @@ class MeetingsViewModel(
     fun cancelProcessing() {
         processingJob?.cancel()
         processingJob = null
+        notificationHelper.dismissProgress()
     }
 
     fun generateSummary(meetingId: Long, templateId: String?) {
@@ -230,22 +365,55 @@ class MeetingsViewModel(
         noticeDismissJob?.cancel()
         _summarizingMeetingId.value = meetingId
         _summaryProgressUpdate.value = SummaryProgressUpdate(
-            progress = 0.04f,
+            stage = SummaryStage.LOADING_MODEL,
             phaseLabel = "Preparing transcript…",
+            elapsedSec = 0,
+            progress = 0.02f,
             estimatedRemainingSec = null
         )
         summarizingJob = viewModelScope.launch {
+            val meetingTitle = runCatching { repository.getMeetingById(meetingId)?.title }.getOrNull() ?: "Meeting"
+            notificationHelper.showProgress(
+                meetingId = meetingId,
+                meetingTitle = meetingTitle,
+                taskHeadline = "Summarizing",
+                statusText = "Preparing transcript…",
+                progressPercent = 2,
+                openSummaryTab = true,
+                force = true
+            )
             try {
-                meetingSummaryEngine.generateSummary(meetingId, templateId) { update ->
+                val result = meetingSummaryEngine.generateSummary(meetingId, templateId) { update ->
                     if (_summarizingMeetingId.value == meetingId) {
                         _summaryProgressUpdate.value = update
+                        val pct = (update.progress * 100f).toInt().coerceIn(1, 99)
+                        notificationHelper.showProgress(
+                            meetingId = meetingId,
+                            meetingTitle = meetingTitle,
+                            taskHeadline = "Summarizing",
+                            statusText = update.phaseLabel,
+                            progressPercent = pct,
+                            etaSeconds = update.estimatedRemainingSec,
+                            openSummaryTab = true
+                        )
                     }
+                }
+                result.onSuccess { entity ->
+                    notificationHelper.showCompleted(
+                        meetingId = meetingId,
+                        meetingTitle = meetingTitle,
+                        headline = "Summary ready",
+                        detail = "${entity.templateTitle} notes are ready to review.",
+                        openSummaryTab = true
+                    )
                 }.onFailure { err ->
+                    notificationHelper.dismissProgress()
                     if (err !is CancellationException) {
                         _summaryError.value = err.localizedMessage ?: "Failed to generate summary."
                     }
                 }
             } catch (ce: CancellationException) {
+                notificationHelper.dismissProgress()
                 throw ce
             } finally {
                 if (_summarizingMeetingId.value == meetingId) {
@@ -264,8 +432,27 @@ class MeetingsViewModel(
         _summarizingMeetingId.value = null
         _summaryProgressUpdate.value = null
         _summaryError.value = null
+        notificationHelper.dismissProgress()
         if (wasRunning) {
             showMinimalSummaryNotice("Generation canceled")
+        }
+    }
+
+    private fun parseTranscriptionProgress(status: String): Float? {
+        val segMatch = Regex("""segment\s+(\d+)\s+of\s+(\d+)""", RegexOption.IGNORE_CASE).find(status)
+        if (segMatch != null) {
+            val idx = segMatch.groupValues[1].toIntOrNull() ?: 1
+            val total = (segMatch.groupValues[2].toIntOrNull() ?: 1).coerceAtLeast(1)
+            val frac = (idx - 0.5f) / total.toFloat()
+            return (0.14f + frac * 0.72f).coerceIn(0.14f, 0.88f)
+        }
+        val lower = status.lowercase()
+        return when {
+            lower.contains("diarization") || lower.contains("separating speakers") -> 0.92f
+            lower.contains("loading") -> 0.10f
+            lower.contains("extracting") -> 0.08f
+            lower.contains("preparing") -> 0.05f
+            else -> null
         }
     }
 
@@ -284,6 +471,32 @@ class MeetingsViewModel(
         _summaryError.value = null
     }
 
+    fun applyModelFitRecommendation(
+        recommendation: ModelFitRecommendation,
+        onOpenLocalModelsSettings: () -> Unit
+    ) {
+        when {
+            recommendation.switchToCloud -> {
+                viewModelScope.launch {
+                    settingsRepository.setLlmMode(InferenceEngineMode.BYO_ENDPOINT)
+                    showMinimalSummaryNotice("Switched summary engine to Cloud BYO")
+                }
+            }
+            !recommendation.targetLocalModelId.isNullOrBlank() -> {
+                val targetId = recommendation.targetLocalModelId
+                val targetName = recommendation.targetLocalModelName ?: "larger local model"
+                viewModelScope.launch {
+                    settingsRepository.setLlmMode(InferenceEngineMode.LOCAL_ON_DEVICE)
+                    settingsRepository.setSelectedLocalLlmModelId(targetId)
+                    showMinimalSummaryNotice("Switched summary model to $targetName")
+                }
+            }
+            recommendation.openLocalModelsSettings -> {
+                onOpenLocalModelsSettings()
+            }
+        }
+    }
+
     fun selectDefaultTemplate(templateId: String) {
         viewModelScope.launch { settingsRepository.setDefaultSummaryTemplateId(templateId) }
     }
@@ -297,15 +510,20 @@ class MeetingsViewModel(
     ) {
         val cleanTitle = title.trim()
         val cleanSections = markdownSections.trim()
-        if (cleanTitle.isEmpty() || cleanSections.isEmpty()) return
+        if (cleanTitle.isEmpty()) return
         val targetId = existingId?.takeIf { it.isNotBlank() }
             ?: "tpl_custom_${UUID.randomUUID().toString().take(8)}"
+        val defaultDesc = if (cleanSections.isEmpty()) {
+            "Flexible general-purpose summary."
+        } else {
+            "Custom summary template."
+        }
         viewModelScope.launch {
             repository.saveCustomTemplate(
                 SummaryTemplateEntity(
                     id = targetId,
                     title = cleanTitle,
-                    description = description.trim().ifEmpty { "Custom meeting summary template." },
+                    description = description.trim().ifEmpty { defaultDesc },
                     markdownSections = cleanSections,
                     isBuiltIn = false,
                     updatedAt = System.currentTimeMillis()
@@ -403,6 +621,7 @@ class MeetingsViewModel(
     }
 
     override fun onCleared() {
+        notificationHelper.dismissProgress()
         playbackController.release()
         super.onCleared()
     }
@@ -413,6 +632,7 @@ class MeetingsViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return MeetingsViewModel(
+                        container.application,
                         container.repository,
                         container.settingsRepository,
                         container.meetingProcessor,

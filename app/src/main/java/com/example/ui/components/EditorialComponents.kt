@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.os.PowerManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -13,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,8 +48,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -56,13 +63,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.VadSegmentEntity
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
@@ -74,15 +88,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,
-    pressedScale: Float = 0.96f
+    pressedScale: Float = 0.965f
 ): Modifier = composed {
     val isPressed by interactionSource.collectIsPressedAsState()
     val smooth = RecruitTapeTokens.prefs.smoothAnimations
     val scaleState = animateFloatAsState(
         targetValue = if (isPressed && smooth) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessHigh
+            dampingRatio = 0.68f,
+            stiffness = 480f
         ),
         label = "pressScale"
     )
@@ -93,54 +107,65 @@ fun Modifier.pressScale(
     }
 }
 
+/**
+ * Zero-recomposition, lifecycle-aware 3-bar studio equalizer rendered strictly in the Canvas draw phase.
+ */
 @Composable
 fun LiveMiniEqualizer(
     color: Color = RecruitTapeTokens.colors.studioAccent,
     modifier: Modifier = Modifier
 ) {
-    val smooth = RecruitTapeTokens.prefs.smoothAnimations
-    val transition = rememberInfiniteTransition(label = "miniEq")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq1"
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq2"
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq3"
-    )
-    val heights = if (smooth) listOf(bar1, bar2, bar3) else listOf(0.55f, 0.95f, 0.65f)
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val powerSave = remember(context) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+    }
+    val smooth = RecruitTapeTokens.prefs.smoothAnimations && !powerSave
+    val phaseNanos = remember { mutableLongStateOf(0L) }
 
-    Row(
-        modifier = modifier.height(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
+    LaunchedEffect(smooth, lifecycleOwner) {
+        if (!smooth) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastCommit = 0L
+            while (true) {
+                withFrameNanos { now ->
+                    if (lastCommit == 0L || now - lastCommit >= 28_000_000L) {
+                        lastCommit = now
+                        phaseNanos.longValue = now
+                    }
+                }
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .width(12.dp)
+            .height(12.dp)
     ) {
-        heights.forEach { frac ->
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .height((12f * frac).dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color)
+        val t = if (smooth) (phaseNanos.longValue / 1_000_000_000f) else 0f
+        val barW = 2.4.dp.toPx()
+        val gap = (size.width - barW * 3f) / 2f
+        val fractions = if (smooth) {
+            floatArrayOf(
+                0.35f + 0.65f * (0.5f + 0.5f * sin(t * 7.2f)),
+                0.30f + 0.70f * (0.5f + 0.5f * sin(t * 8.6f + 1.8f)),
+                0.40f + 0.60f * (0.5f + 0.5f * sin(t * 6.4f + 3.4f))
+            )
+        } else {
+            floatArrayOf(0.55f, 0.95f, 0.65f)
+        }
+        val radius = CornerRadius(barW / 2f, barW / 2f)
+        for (i in 0 until 3) {
+            val h = (size.height * fractions[i]).coerceAtLeast(barW)
+            val x = i * (barW + gap)
+            val y = (size.height - h) / 2f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, y),
+                size = Size(barW, h),
+                cornerRadius = radius
             )
         }
     }
@@ -387,16 +412,22 @@ fun EditorialMasthead(
     title: String,
     modifier: Modifier = Modifier,
     isLiveDotVisible: Boolean = false,
+    leading: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .heightIn(min = 76.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(12.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isLiveDotVisible) {
@@ -623,58 +654,122 @@ fun VadPlaybackTimeline(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = RecruitTapeTokens.prefs.hapticsEnabled
     val trackBg = MaterialTheme.colorScheme.surfaceVariant
     val vadFill = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.22f)
-    val playedFill = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.88f)
+    val playedFill = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.92f)
     val bookmarkColor = RecruitTapeTokens.colors.modifiedInk
     val playheadColor = MaterialTheme.colorScheme.onBackground
+    val diamondPath = remember { Path() }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(trackBg)
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
                     if (durationMs > 0 && size.width > 0) {
+                        if (hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         val ratio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                         onSeek((durationMs * ratio).toLong())
                     }
                 }
+            }
+            .pointerInput(durationMs) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        if (durationMs > 0 && size.width > 0) {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            val ratio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onSeek((durationMs * ratio).toLong())
+                        }
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        if (durationMs > 0 && size.width > 0) {
+                            change.consume()
+                            val ratio = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onSeek((durationMs * ratio).toLong())
+                        }
+                    }
+                )
             }
     ) {
         val total = durationMs.coerceAtLeast(1L).toFloat()
         val progressRatio = (positionMs.toFloat() / total).coerceIn(0f, 1f)
         val playheadX = size.width * progressRatio
 
-        // Draw non-destructive VAD speech windows
+        // Draw non-destructive VAD speech windows + bookmark diamond pips
         vadSegments.forEach { seg ->
             val startX = (seg.startMs.toFloat() / total).coerceIn(0f, 1f) * size.width
             val endX = (seg.endMs.toFloat() / total).coerceIn(0f, 1f) * size.width
-            val width = (endX - startX).coerceAtLeast(2.dp.toPx())
-            val color = if (seg.isBookmarked) bookmarkColor.copy(alpha = 0.65f) else vadFill
+            val width = (endX - startX).coerceAtLeast(2.5.dp.toPx())
+            val isPlayed = endX <= playheadX
+            val color = when {
+                seg.isBookmarked -> bookmarkColor.copy(alpha = 0.78f)
+                isPlayed -> playedFill.copy(alpha = 0.58f)
+                else -> vadFill
+            }
             drawRoundRect(
                 color = color,
-                topLeft = Offset(startX, size.height * 0.22f),
-                size = Size(width, size.height * 0.56f),
+                topLeft = Offset(startX, size.height * 0.24f),
+                size = Size(width, size.height * 0.52f),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            )
+            if (seg.isBookmarked) {
+                val cx = (startX + width * 0.5f).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
+                val cy = 7.dp.toPx()
+                val r = 3.5.dp.toPx()
+                diamondPath.reset()
+                diamondPath.moveTo(cx, cy - r)
+                diamondPath.lineTo(cx + r, cy)
+                diamondPath.lineTo(cx, cy + r)
+                diamondPath.lineTo(cx - r, cy)
+                diamondPath.close()
+                drawPath(path = diamondPath, color = bookmarkColor)
+            }
+        }
+
+        // Draw luminous played gradient overlay
+        if (playheadX > 1f) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        playedFill.copy(alpha = 0.14f),
+                        playedFill.copy(alpha = 0.28f)
+                    ),
+                    startX = 0f,
+                    endX = playheadX
+                ),
+                topLeft = Offset.Zero,
+                size = Size(playheadX, size.height)
             )
         }
 
-        // Draw played bar overlay
-        drawRect(
-            color = playedFill.copy(alpha = 0.22f),
-            topLeft = Offset.Zero,
-            size = Size(playheadX, size.height)
-        )
-
-        // Draw crisp vertical playhead
+        // Draw crisp vertical playhead with tactile handle dot
+        val clampedHeadX = playheadX.coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
         drawLine(
             color = playheadColor,
-            start = Offset(playheadX, 4.dp.toPx()),
-            end = Offset(playheadX, size.height - 4.dp.toPx()),
-            strokeWidth = 2.5.dp.toPx()
+            start = Offset(clampedHeadX, 6.dp.toPx()),
+            end = Offset(clampedHeadX, size.height - 6.dp.toPx()),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawCircle(
+            color = playedFill,
+            radius = 4.dp.toPx(),
+            center = Offset(clampedHeadX, size.height * 0.5f)
+        )
+        drawCircle(
+            color = playheadColor,
+            radius = 2.dp.toPx(),
+            center = Offset(clampedHeadX, size.height * 0.5f)
         )
     }
 }

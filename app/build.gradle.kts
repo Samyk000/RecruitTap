@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.recruittape.kvnqrm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.7"
+    versionCode = 14
+    versionName = "2.3"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "x86_64")

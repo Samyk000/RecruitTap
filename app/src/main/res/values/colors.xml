@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="obsidian_canvas">#07090F</color>
     <color name="archival_paper">#FAF8F4</color>
     <color name="charcoal_ink">#18181B</color>
     <color name="studio_vermilion">#D9381E</color>

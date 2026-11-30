@@ -9,7 +9,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,11 +86,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -100,12 +98,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
-import com.example.R
 import com.example.audio.formatFileSize
 import com.example.data.AppSettings
 import com.example.data.LocalModelEntity
 import com.example.data.ModelKind
 import com.example.data.ModelStatus
+import com.example.ui.components.AmbientStudioBackground
+import com.example.ui.components.AnimatedHiringQaPrivacyScene
+import com.example.ui.components.AnimatedWaveToNotesScene
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.InlineStatusBanner
@@ -188,77 +188,79 @@ fun OnboardingScreen(
     val llmReady = hasLocalLlmReady || settings.byoLlmConfigured
     val canEnterApp = voiceReady && llmReady
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-    ) {
-        // Editorial Masthead Step Header
-        Row(
+    AmbientStudioBackground(modifier = modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(RecruitTapeTokens.colors.studioAccent)
-                )
-                Spacer(Modifier.width(8.dp))
+            // Editorial Masthead Step Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(RecruitTapeTokens.colors.studioAccent)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "RECRUITTAPE · v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
                 Text(
-                    text = "RECRUITTAPE · v${BuildConfig.VERSION_NAME}",
+                    text = "0${pagerState.currentPage + 1} / 03",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("onboarding_step_indicator")
                 )
             }
-            Text(
-                text = "0${pagerState.currentPage + 1} / 03",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("onboarding_step_indicator")
-            )
-        }
-        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+            HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
 
-        // Manual Sliding 3-Page Pager
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = true,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .testTag("onboarding_pager")
-        ) { page ->
-            when (page) {
-                0 -> OnboardingUseCasePage()
-                1 -> OnboardingAudiencePage()
-                2 -> OnboardingModelsPage(
-                    voiceModels = voiceModels,
-                    llmModels = llmModels,
-                    hasLocalVoiceReady = hasLocalVoiceReady,
-                    hasLocalLlmReady = hasLocalLlmReady,
-                    hasByoVoiceReady = settings.byoVoiceConfigured,
-                    hasByoLlmReady = settings.byoLlmConfigured,
-                    bannerMessage = feedback.bannerMessage,
-                    isBannerError = feedback.isError,
-                    onDismissBanner = modelsViewModel::clearBanner,
-                    onDownload = ::startDownloadWithNotificationPermission,
-                    onPause = modelsViewModel::pauseDownload
-                )
+            // Manual Sliding 3-Page Pager
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("onboarding_pager")
+            ) { page ->
+                when (page) {
+                    0 -> OnboardingUseCasePage(isPageVisible = pagerState.currentPage == 0)
+                    1 -> OnboardingAudiencePage(isPageVisible = pagerState.currentPage == 1)
+                    2 -> OnboardingModelsPage(
+                        voiceModels = voiceModels,
+                        llmModels = llmModels,
+                        hasLocalVoiceReady = hasLocalVoiceReady,
+                        hasLocalLlmReady = hasLocalLlmReady,
+                        hasByoVoiceReady = settings.byoVoiceConfigured,
+                        hasByoLlmReady = settings.byoLlmConfigured,
+                        bannerMessage = feedback.bannerMessage,
+                        isBannerError = feedback.isError,
+                        onDismissBanner = modelsViewModel::clearBanner,
+                        onDownload = ::startDownloadWithNotificationPermission,
+                        onPause = modelsViewModel::pauseDownload
+                    )
+                }
             }
-        }
 
-        // Bottom Navigation & Entry Gate Footer
-        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+            // Bottom Navigation & Entry Gate Footer
+            HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(
+                    alpha = if (RecruitTapeTokens.prefs.isDarkTheme) 0.86f else 0.94f
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -336,11 +338,12 @@ fun OnboardingScreen(
                                     pagerState.animateScrollToPage(pagerState.currentPage + 1)
                                 }
                             },
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("onboarding_next_button")
                         ) {
-                            Text(if (pagerState.currentPage == 0) "Who It's For" else "Setup Models")
+                            Text(if (pagerState.currentPage == 0) "Continue" else "Set Up AI")
                             Spacer(Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
@@ -460,6 +463,7 @@ fun OnboardingScreen(
                 }
             }
         }
+        }
     }
 
     if (showByoSheet) {
@@ -490,7 +494,7 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun OnboardingUseCasePage() {
+private fun OnboardingUseCasePage(isPageVisible: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -502,63 +506,47 @@ private fun OnboardingUseCasePage() {
             modifier = Modifier.widthIn(max = 680.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "USE CASE & BENEFITS",
-                style = MaterialTheme.typography.labelSmall,
-                color = RecruitTapeTokens.colors.studioAccent
-            )
-            Text(
-                text = "Record any meeting. Get crisp, structured notes.",
-                style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = "Place your Android phone beside your laptop during team or hiring calls. RecruitTape captures everyone cleanly, separates speakers automatically, and condenses key Q&A and clarifications into section-wise notes.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_onboarding_usecase_1795718853944),
-                    contentDescription = "Audio reel soundwaves flowing into structured meeting notes",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(176.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "CAPTURE TO CLARITY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RecruitTapeTokens.colors.studioAccent
+                )
+                Text(
+                    text = "Record any call. Get crisp notes.",
+                    style = MaterialTheme.typography.displayMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Zero meeting bots. Audio flows straight into speaker-separated notes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            BenefitRowCard(
+            AnimatedWaveToNotesScene(isActive = isPageVisible)
+
+            CompactHighlightRow(
                 icon = Icons.Outlined.GraphicEq,
-                title = "One-Tap Recording, Zero Bots",
-                body = "Just press Start Recording. Captures you, your team, and remote speakers over your laptop with no awkward Zoom or Meet bots."
+                title = "One-Tap Recording",
+                subtitle = "Captures room & call audio reliably, even screen-off."
             )
-            BenefitRowCard(
-                icon = Icons.Outlined.Lock,
-                title = "Private & Local-First",
-                body = "Keeps recording even with the screen locked. Audio, transcripts, and summaries stay safely on your device."
-            )
-            BenefitRowCard(
+            CompactHighlightRow(
                 icon = Icons.Outlined.Transcribe,
-                title = "Multi-Speaker Transcripts",
-                body = "Automatically detects multiple speakers in the room and lets you tap any speaker label to name them."
+                title = "Auto Speaker Split",
+                subtitle = "Separates voices automatically with tap-to-name chips."
             )
-            BenefitRowCard(
+            CompactHighlightRow(
                 icon = Icons.Outlined.AutoAwesome,
-                title = "Section-Wise AI Summaries",
-                body = "Use built-in or custom Markdown templates to pull out every question, follow-up, and hiring manager answer so you can update your JD in minutes."
+                title = "Smart Auto Notes",
+                subtitle = "Section-wise takeaways with tappable audio timestamps."
             )
         }
     }
 }
 
 @Composable
-private fun OnboardingAudiencePage() {
+private fun OnboardingAudiencePage(isPageVisible: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -570,55 +558,91 @@ private fun OnboardingAudiencePage() {
             modifier = Modifier.widthIn(max = 680.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "WHO IT'S BUILT FOR",
-                style = MaterialTheme.typography.labelSmall,
-                color = RecruitTapeTokens.colors.studioAccent
-            )
-            Text(
-                text = "Built for recruiters and hiring teams.",
-                style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = "When multiple teammates ask follow-up questions and the hiring manager clarifies expectations live, RecruitTape captures every word so you never miss a detail.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_onboarding_audience_1795718855707),
-                    contentDescription = "Two hiring professionals in an intake discussion with structured notes",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(176.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "SMART HIRING INTELLIGENCE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RecruitTapeTokens.colors.studioAccent
+                )
+                Text(
+                    text = "Every question. Every answer.",
+                    style = MaterialTheme.typography.displayMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Spots the Hiring Manager automatically and pairs every question with their answer.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            PersonaCard(
-                icon = Icons.Outlined.Badge,
-                tag = "IN-HOUSE TALENT",
-                title = "Technical Recruiters & Talent Partners",
-                body = "Stay fully present during fast-paced intake calls instead of typing frantically. Review the Q&A summary afterward and update your JD cleanly."
-            )
-            PersonaCard(
-                icon = Icons.Outlined.BusinessCenter,
-                tag = "CONFIDENTIAL SEARCH",
-                title = "Agency & Executive Search Leads",
-                body = "Keep sensitive client calls, salary bands, and team discussions private on your phone with zero cloud recording bots."
-            )
-            PersonaCard(
+            AnimatedHiringQaPrivacyScene(isActive = isPageVisible)
+
+            CompactHighlightRow(
                 icon = Icons.Outlined.Groups,
-                tag = "HIRING TEAMS",
-                title = "Hiring Managers & Team Leads",
-                body = "Share clean, section-wise meeting summaries across the hiring loop so everyone stays aligned on role priorities and next steps."
+                title = "Auto Hiring Manager Q&A",
+                subtitle = "Recognizes who answers questions and organizes each exchange."
             )
+            CompactHighlightRow(
+                icon = Icons.Outlined.Badge,
+                title = "No Template Required",
+                subtitle = "Smart Auto works out of the box—custom templates stay optional."
+            )
+            CompactHighlightRow(
+                icon = Icons.Outlined.Lock,
+                title = "Private & Local-First",
+                subtitle = "Recordings, transcripts, and summaries stay safely on your phone."
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactHighlightRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    val colors = RecruitTapeTokens.colors
+    val isDark = RecruitTapeTokens.prefs.isDarkTheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.94f),
+        border = BorderStroke(1.dp, colors.hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(11.dp),
+                color = colors.studioAccentContainer,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colors.studioAccent,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
         }
     }
 }
@@ -1235,82 +1259,3 @@ private fun OnboardingByoConfigSheet(
     }
 }
 
-@Composable
-private fun BenefitRowCard(
-    icon: ImageVector,
-    title: String,
-    body: String
-) {
-    EditorialCard {
-        Row(verticalAlignment = Alignment.Top) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = RecruitTapeTokens.colors.studioAccentContainer,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = RecruitTapeTokens.colors.studioAccent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PersonaCard(
-    icon: ImageVector,
-    tag: String,
-    title: String,
-    body: String
-) {
-    EditorialCard {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = RecruitTapeTokens.colors.studioAccent,
-                modifier = Modifier.size(18.dp)
-            )
-            EditorialBadge(
-                label = tag,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                mono = true
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}

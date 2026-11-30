@@ -120,6 +120,7 @@ class MeetingProcessor(
 
             val tempDir = File(context.cacheDir, "stt_slices").apply { mkdirs() }
             val transcribedInputs = mutableListOf<AcousticDiarizer.AcousticSegmentInput>()
+            var rollingWhisperPrompt: String? = null
 
             speechChunks.forEachIndexed { index, chunk ->
                 val progressLabel = "Transcribing segment ${index + 1} of ${speechChunks.size}…"
@@ -144,7 +145,11 @@ class MeetingProcessor(
                         if (activeLocalVoiceKind == ModelKind.PARAKEET_ONNX) {
                             localBridge.transcribeWavWithParakeet(sliceFile.absolutePath).getOrThrow()
                         } else {
-                            localBridge.transcribeWavFile(sliceFile.absolutePath, "en").getOrThrow()
+                            localBridge.transcribeWavFile(
+                                wavPath = sliceFile.absolutePath,
+                                language = "en",
+                                initialPrompt = rollingWhisperPrompt
+                            ).getOrThrow()
                         }
                     } else {
                         byoApiClient.transcribeWavSegment(
@@ -155,8 +160,8 @@ class MeetingProcessor(
                         ).getOrThrow()
                     }
 
-                    val cleaned = text.replace(Regex("\\s+"), " ").trim()
-                    if (cleaned.isNotEmpty() && cleaned != "[BLANK_AUDIO]") {
+                    val cleaned = sanitizeTranscriptChunk(text)
+                    if (cleaned.isNotEmpty()) {
                         transcribedInputs.add(
                             AcousticDiarizer.AcousticSegmentInput(
                                 startMs = chunk.startMs,
@@ -164,6 +169,12 @@ class MeetingProcessor(
                                 text = cleaned
                             )
                         )
+                        // Carry last ~35 words forward so Whisper preserves names, jargon & sentence cadence
+                        rollingWhisperPrompt = cleaned
+                            .split(" ")
+                            .takeLast(35)
+                            .joinToString(" ")
+                            .takeLast(220)
                     }
                 } finally {
                     runCatching { sliceFile.delete() }
@@ -288,5 +299,42 @@ class MeetingProcessor(
         }
         merged.add(VadWindow(currentStart, currentEnd, currentDb))
         return merged
+    }
+
+    /**
+     * Cleans common Whisper / STT silence hallucinations, bracketed audio tags, and repeated
+     * phantom phrase loops while keeping legitimate spoken words completely intact.
+     */
+    private fun sanitizeTranscriptChunk(raw: String): String {
+        var cleaned = raw.replace(Regex("\\s+"), " ").trim()
+        if (cleaned.isEmpty()) return ""
+
+        // Strip standalone bracketed/parenthesized Whisper noise tokens
+        cleaned = cleaned
+            .replace(Regex("(?i)\\[(blank_audio|silence|music|applause|laughter|inaudible|noise)]"), "")
+            .replace(Regex("(?i)\\((blank_audio|silence|music|applause|laughter|inaudible|noise)\\)"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return ""
+
+        val lower = cleaned.lowercase()
+        val phantomArtifacts = setOf(
+            "thank you.",
+            "thank you",
+            "thanks for watching.",
+            "thanks for watching!",
+            "you",
+            ".",
+            "..."
+        )
+        if (lower in phantomArtifacts) return ""
+
+        // Collapse 3+ consecutive identical short sentence hallucinations (e.g. "Thank you. Thank you. Thank you.")
+        cleaned = cleaned.replace(
+            Regex("(?i)\\b((?:[a-z']+\\s+){0,4}[a-z']+[.!?]?)(?:\\s+\\1){2,}"),
+            "$1"
+        ).trim()
+
+        return cleaned
     }
 }

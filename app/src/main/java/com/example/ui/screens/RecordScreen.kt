@@ -8,17 +8,22 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,12 +37,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -69,24 +75,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.R
+import kotlinx.coroutines.delay
 import com.example.audio.LiveTranscriptEntry
 import com.example.audio.RecordingPhase
 import com.example.audio.RecordingStateHolder
 import com.example.audio.formatDurationClock
 import com.example.data.AudioCaptureMode
-import com.example.ui.components.AmbientStudioBackground
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
@@ -301,11 +316,7 @@ fun RecordScreen(
         )
     }
 
-    AmbientStudioBackground(
-        modifier = modifier,
-        intensity = if (telemetry.phase == RecordingPhase.RECORDING) 1.38f else 1.0f
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
             EditorialMasthead(
                 eyebrow = when (telemetry.phase) {
                     RecordingPhase.RECORDING -> if (telemetry.internalAudioActive) "APP AUDIO + MIC LIVE" else "RECORDING IN PROGRESS"
@@ -314,7 +325,28 @@ fun RecordScreen(
                     RecordingPhase.IDLE -> "CALL & MEETING RECORDER"
                 },
                 title = "RecruitTape",
-                isLiveDotVisible = telemetry.phase == RecordingPhase.RECORDING
+                isLiveDotVisible = telemetry.phase == RecordingPhase.RECORDING,
+                leading = {
+                    Surface(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("record_header_app_icon"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = RecruitTapeTokens.colors.glassBorderTop.copy(alpha = 0.85f)
+                        ),
+                        shadowElevation = if (RecruitTapeTokens.prefs.isDarkTheme) 0.dp else 2.dp
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_recruittape_app_icon),
+                            contentDescription = "RecruitTape app icon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             )
 
         Column(
@@ -599,21 +631,29 @@ fun RecordScreen(
                     }
                 }
 
-                // Live Formatted Transcript Card filling the lower portion of the Record Screen
-                LiveTranscriptPanel(
-                    entries = telemetry.liveTranscriptLines,
-                    isRecording = telemetry.phase == RecordingPhase.RECORDING,
-                    isPaused = telemetry.phase == RecordingPhase.PAUSED,
-                    isSpeechDetected = telemetry.isSpeechDetected,
-                    liveEnabled = settings.liveTranscriptEnabled,
-                    statusNote = telemetry.liveTranscriptStatus,
-                    onToggleLive = { enabled -> viewModel.setLiveTranscriptEnabled(context, enabled) },
+                // Collapsible Live Transcript Studio Dropdown (closed cleanly when OFF, smooth spring unfold when ON)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                )
+                        .weight(1f),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    LiveTranscriptPanel(
+                        entries = telemetry.liveTranscriptLines,
+                        liveDraftText = telemetry.liveDraftText,
+                        isRecording = telemetry.phase == RecordingPhase.RECORDING,
+                        isPaused = telemetry.phase == RecordingPhase.PAUSED,
+                        isSpeechDetected = telemetry.isSpeechDetected,
+                        liveEnabled = settings.liveTranscriptEnabled,
+                        statusNote = telemetry.liveTranscriptStatus,
+                        onToggleLive = { enabled ->
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                            viewModel.setLiveTranscriptEnabled(context, enabled)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
-        }
         }
     }
 }
@@ -621,6 +661,7 @@ fun RecordScreen(
 @Composable
 private fun LiveTranscriptPanel(
     entries: List<LiveTranscriptEntry>,
+    liveDraftText: String,
     isRecording: Boolean,
     isPaused: Boolean,
     isSpeechDetected: Boolean,
@@ -629,14 +670,49 @@ private fun LiveTranscriptPanel(
     onToggleLive: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(entries.size) {
-        if (entries.isNotEmpty()) {
-            listState.animateScrollToItem(entries.size - 1)
+    val scrollState = rememberScrollState()
+    val committedText = remember(entries) {
+        entries.joinToString(separator = " ") { it.text.trim() }.trim()
+    }
+    val hasAnyText = committedText.isNotEmpty() || liveDraftText.isNotBlank()
+
+    LaunchedEffect(committedText.length, liveDraftText.length, liveEnabled) {
+        if (liveEnabled && hasAnyText) {
+            scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
 
-    val isDark = RecruitTapeTokens.prefs.isDarkTheme
+    val uiPrefs = RecruitTapeTokens.prefs
+    val isDark = uiPrefs.isDarkTheme
+    val smooth = uiPrefs.smoothAnimations
+    val chevronRotationState = animateFloatAsState(
+        targetValue = if (liveEnabled) 180f else 0f,
+        animationSpec = if (smooth) {
+            spring(dampingRatio = 0.78f, stiffness = 360f)
+        } else {
+            tween(0)
+        },
+        label = "liveTranscriptChevron"
+    )
+
+    // Discrete lifecycle-aware caret blink (~1.8 Hz instead of 120 Hz full-text recomposition)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var caretVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(smooth, isRecording, liveEnabled, hasAnyText, lifecycleOwner) {
+        if (!isRecording || !liveEnabled || !hasAnyText) {
+            caretVisible = false
+            return@LaunchedEffect
+        }
+        caretVisible = true
+        if (!smooth) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(540L)
+                caretVisible = !caretVisible
+            }
+        }
+    }
+
     Surface(
         modifier = modifier.testTag("live_transcript_card"),
         shape = MaterialTheme.shapes.large,
@@ -651,24 +727,25 @@ private fun LiveTranscriptPanel(
         ),
         shadowElevation = if (isDark) 0.dp else 2.dp
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Card Header with Live ON/OFF Switch
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Compact Header Bar — stays neatly closed when OFF; tapping header or switch toggles smoothly
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onToggleLive(!liveEnabled) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ClosedCaption,
                         contentDescription = null,
-                        tint = if (isRecording && liveEnabled) {
+                        tint = if (liveEnabled) {
                             RecruitTapeTokens.colors.studioAccent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -676,16 +753,29 @@ private fun LiveTranscriptPanel(
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
-                        Text(
-                            text = "Live Transcript",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Live Transcript",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = if (liveEnabled) "Collapse live transcript" else "Expand live transcript",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer { rotationZ = chevronRotationState.value }
+                            )
+                        }
                         val subtitle = when {
-                            !liveEnabled -> "Paused to save battery"
-                            isRecording -> statusNote ?: "Listening for speech…"
-                            isPaused -> "Recording paused"
-                            else -> "Formatted captions appear live as you talk"
+                            !liveEnabled -> "Off · Turn on for live captions"
+                            isRecording -> if (isSpeechDetected) "Listening · streaming live…" else (statusNote ?: "Listening…")
+                            isPaused -> "Paused"
+                            else -> "Words stream live as you speak"
                         }
                         Text(
                             text = subtitle,
@@ -713,114 +803,132 @@ private fun LiveTranscriptPanel(
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
-
-            if (entries.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isRecording && liveEnabled) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                PulsingStatusDot(sizeDp = 8)
-                                Text(
-                                    text = if (isSpeechDetected) "Hearing speech—formatting line…" else (statusNote ?: "Listening for voices…"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                            Text(
-                                text = "Spoken phrases appear here every few seconds. Full speaker separation runs after you tap Stop.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        } else if (!liveEnabled) {
-                            Text(
-                                text = "Live transcript is turned off",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Flip the switch above to see real-time formatted captions while recording.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        } else {
-                            Text(
-                                text = "Ready for your call or meeting",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "Works with mobile phone calls (on Speaker), Zoom, Microsoft Teams, and in-person meetings. Spoken text appears formatted right here as you record.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
+            // Smooth Spring Collapsible Dropdown Body — completely hidden when OFF
+            AnimatedVisibility(
+                visible = liveEnabled,
+                enter = if (smooth) {
+                    expandVertically(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 310f),
+                        expandFrom = Alignment.Top
+                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing))
+                } else {
+                    fadeIn(tween(0))
+                },
+                exit = if (smooth) {
+                    shrinkVertically(
+                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 380f),
+                        shrinkTowards = Alignment.Top
+                    ) + fadeOut(tween(150))
+                } else {
+                    fadeOut(tween(0))
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(entries, key = { it.id }) { entry ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("live_transcript_line_${entry.id}"),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = MaterialTheme.shapes.extraSmall,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.padding(top = 2.dp)
-                            ) {
-                                Text(
-                                    text = formatDurationClock(entry.timestampMs),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
-                            }
-                            Text(
-                                text = entry.text,
-                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
 
-                    if (isRecording && liveEnabled) {
-                        item(key = "live_listening_footer") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                    if (!hasAnyText) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                PulsingStatusDot(sizeDp = 7)
-                                Text(
-                                    text = if (isSpeechDetected) "Capturing next phrase…" else "Listening…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (isRecording) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        PulsingStatusDot(sizeDp = 7)
+                                        Text(
+                                            text = if (isSpeechDetected) {
+                                                "Listening…"
+                                            } else {
+                                                statusNote ?: "Listening for speech…"
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                    }
+                                    Text(
+                                        text = "Start speaking and words will flow here live.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Live words will appear here",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = "Tap the orb above to start recording.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
+                        }
+                    } else {
+                        // Ultra-clean minimal flowing text stream with live words inline (memoized)
+                        val primaryInk = MaterialTheme.colorScheme.onBackground
+                        val liveWordInk = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.92f)
+                        val caretInk = RecruitTapeTokens.colors.studioAccent.copy(
+                            alpha = if (caretVisible) 0.95f else 0.14f
+                        )
+
+                        val flowingText = remember(
+                            committedText,
+                            liveDraftText,
+                            isRecording,
+                            caretVisible,
+                            primaryInk,
+                            liveWordInk,
+                            caretInk
+                        ) {
+                            buildAnnotatedString {
+                                if (committedText.isNotEmpty()) {
+                                    withStyle(SpanStyle(color = primaryInk, fontWeight = FontWeight.Normal)) {
+                                        append(committedText)
+                                    }
+                                }
+                                if (liveDraftText.isNotBlank()) {
+                                    if (committedText.isNotEmpty()) append(" ")
+                                    withStyle(SpanStyle(color = liveWordInk, fontWeight = FontWeight.Medium)) {
+                                        append(liveDraftText.trim())
+                                    }
+                                }
+                                if (isRecording) {
+                                    append(" ")
+                                    withStyle(SpanStyle(color = caretInk, fontWeight = FontWeight.Bold)) {
+                                        append("▎")
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                        ) {
+                            Text(
+                                text = flowingText,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 25.sp
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("live_transcript_flowing_text")
+                            )
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
                 }
@@ -832,9 +940,9 @@ private fun LiveTranscriptPanel(
 @Composable
 private fun PulsingStatusDot(sizeDp: Int) {
     val smooth = RecruitTapeTokens.prefs.smoothAnimations
-    val alpha = if (smooth) {
+    val alphaState = if (smooth) {
         val transition = rememberInfiniteTransition(label = "liveCaptionDotPulse")
-        val anim by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0.35f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
@@ -843,14 +951,13 @@ private fun PulsingStatusDot(sizeDp: Int) {
             ),
             label = "dotAlpha"
         )
-        anim
     } else {
-        1f
+        remember { mutableStateOf(1f) }
     }
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .alpha(alpha)
+            .graphicsLayer { alpha = alphaState.value }
             .background(RecruitTapeTokens.colors.studioAccent, CircleShape)
     )
 }

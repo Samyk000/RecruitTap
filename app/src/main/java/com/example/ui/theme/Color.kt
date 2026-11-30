@@ -13,6 +13,8 @@ val ObsidianHairline = Color(0x18FFFFFF)       // Crisp 9.5% frosted glass edge
 val ObsidianHairlineStrong = Color(0x2EFFFFFF) // 18% elevated specular edge
 val ObsidianSpecularTop = Color(0x30FFFFFF)    // Luminous top glass rim
 val ObsidianSpecularBottom = Color(0x0DFFFFFF) // Soft fading bottom glass rim
+val ObsidianDockRimTop = Color(0xFF3A4358)     // Subtle smoked slate-gray upper dock rim (no stark white glare)
+val ObsidianDockRimBottom = Color(0xFF1D2332)  // Soft receding charcoal-slate lower dock rim
 
 val WarmIvoryInk = Color(0xFFF5F7FC)
 val SilverGraphite = Color(0xFF94A0B8)

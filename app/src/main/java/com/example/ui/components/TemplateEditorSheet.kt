@@ -1,9 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,14 +24,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,30 +56,79 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.SummaryTemplateEntity
 import com.example.ui.theme.RecruitTapeTokens
 
-private val DEFAULT_CUSTOM_SECTIONS = """
-## Meeting Overview
-2–3 sentence summary of the call.
+private data class TemplateStarter(
+    val label: String,
+    val sections: String
+)
 
-## Key Details & Clarifications
-- Important points and answers clarified by the team.
+private val TEMPLATE_STARTERS = listOf(
+    TemplateStarter(
+        label = "General Notes",
+        sections = """
+            ## Overview
+            2–3 concise sentences capturing what was discussed.
 
-## Questions Asked & Answers
-- Format as **Q:** question → **A:** answer.
+            ## Key Points
+            - Most important takeaways, ideas, and facts mentioned.
 
-## Next Steps
-- Follow-ups and action items.
-""".trimIndent()
+            ## Decisions & Next Steps
+            - Clear action items, owners, or follow-ups.
+        """.trimIndent()
+    ),
+    TemplateStarter(
+        label = "Study / Lecture",
+        sections = """
+            ## Core Concepts
+            - Main topics, definitions, and theories explained.
+
+            ## Examples & Details
+            - Supporting examples, formulas, or references shared.
+
+            ## Review Questions
+            - Key points worth revisiting later.
+        """.trimIndent()
+    ),
+    TemplateStarter(
+        label = "Interview Brief",
+        sections = """
+            ## Summary
+            Brief overview of the conversation and goals.
+
+            ## Key Questions & Answers
+            - Format as **Q:** question → **A:** answer.
+
+            ## Open Items
+            - Follow-ups or clarifications needed.
+        """.trimIndent()
+    ),
+    TemplateStarter(
+        label = "Action Plan",
+        sections = """
+            ## Decisions Made
+            - Concrete choices agreed upon.
+
+            ## Action Items
+            - Task, owner, and deadline if mentioned.
+
+            ## Blockers & Risks
+            - Any open risks or dependencies raised.
+        """.trimIndent()
+    )
+)
 
 /**
- * Meetily-style Summary Template Manager & Custom Markdown Template Editor.
+ * Summary Template Manager & General-Purpose Custom Markdown Template Editor.
+ * Blank new templates stay blank so users can create flexible, domain-neutral summaries
+ * without any forced recruiter or requirement headings.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TemplateManagerSheet(
     templates: List<SummaryTemplateEntity>,
@@ -81,8 +144,9 @@ fun TemplateManagerSheet(
     var editingId by remember { mutableStateOf<String?>(null) }
     var titleDraft by remember { mutableStateOf("") }
     var descDraft by remember { mutableStateOf("") }
-    var sectionsDraft by remember { mutableStateOf(DEFAULT_CUSTOM_SECTIONS) }
+    var sectionsDraft by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var guideExpanded by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -110,7 +174,7 @@ fun TemplateManagerSheet(
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Text(
-                            text = "Choose how AI organizes your meeting notes or create your own sections.",
+                            text = "Pick a layout or create a blank general-purpose template for any topic.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -121,8 +185,9 @@ fun TemplateManagerSheet(
                             editingId = null
                             titleDraft = ""
                             descDraft = ""
-                            sectionsDraft = DEFAULT_CUSTOM_SECTIONS
+                            sectionsDraft = ""
                             validationError = null
+                            guideExpanded = false
                             editingMode = true
                         },
                         modifier = Modifier
@@ -200,21 +265,26 @@ fun TemplateManagerSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            // Preview section headings
                             val headings = remember(tpl.markdownSections) {
                                 tpl.markdownSections.lines()
                                     .map { it.trim() }
                                     .filter { it.startsWith("## ") }
                                     .map { it.removePrefix("## ").trim() }
                             }
-                            if (headings.isNotEmpty()) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = headings.joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = RecruitTapeTokens.colors.studioAccent
-                                )
-                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (headings.isNotEmpty()) {
+                                    headings.joinToString(" · ")
+                                } else {
+                                    "Open format · adapts naturally to the recording"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (headings.isNotEmpty()) {
+                                    RecruitTapeTokens.colors.studioAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
 
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -239,6 +309,7 @@ fun TemplateManagerSheet(
                                             descDraft = tpl.description
                                             sectionsDraft = tpl.markdownSections
                                             validationError = null
+                                            guideExpanded = false
                                             editingMode = true
                                         },
                                         modifier = Modifier.height(40.dp)
@@ -275,7 +346,7 @@ fun TemplateManagerSheet(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to templates")
                     }
                     Text(
-                        text = if (editingId == null) "Create Summary Template" else "Edit Template",
+                        text = if (editingId == null) "New Template" else "Edit Template",
                         style = MaterialTheme.typography.headlineSmall
                     )
                 }
@@ -292,7 +363,7 @@ fun TemplateManagerSheet(
                     value = titleDraft,
                     onValueChange = { titleDraft = it },
                     label = { Text("Template Name") },
-                    placeholder = { Text("e.g. Engineering Hiring Brief") },
+                    placeholder = { Text("e.g. Weekly Sync, Lecture Notes, Client Call") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -302,21 +373,31 @@ fun TemplateManagerSheet(
                 OutlinedTextField(
                     value = descDraft,
                     onValueChange = { descDraft = it },
-                    label = { Text("Short Description (optional)") },
-                    placeholder = { Text("What this summary focuses on") },
+                    label = { Text("Focus or Tone (optional)") },
+                    placeholder = { Text("e.g. Short bullet points focused on takeaways") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                // Clean, minimal collapsible Template Guide + optional 1-tap starters
+                TemplateGuideCard(
+                    expanded = guideExpanded,
+                    onToggle = { guideExpanded = !guideExpanded },
+                    onInsertStarter = { starterSections ->
+                        sectionsDraft = starterSections
+                    }
                 )
 
                 OutlinedTextField(
                     value = sectionsDraft,
                     onValueChange = { sectionsDraft = it },
-                    label = { Text("Markdown Sections & Instructions") },
+                    label = { Text("Sections & Instructions (optional)") },
+                    placeholder = { Text("Leave empty for an open, natural summary — or add ## headings…") },
                     supportingText = {
-                        Text("Use ## Heading lines to define each section the AI should generate.")
+                        Text("Blank templates summarize any topic naturally without forcing fixed sections.")
                     },
-                    minLines = 8,
-                    maxLines = 14,
+                    minLines = 6,
+                    maxLines = 13,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("template_sections_input")
@@ -340,10 +421,6 @@ fun TemplateManagerSheet(
                                 validationError = "Enter a template name."
                                 return@Button
                             }
-                            if (sectionsDraft.trim().isEmpty()) {
-                                validationError = "Add at least one ## section heading."
-                                return@Button
-                            }
                             onSaveCustomTemplate(editingId, titleDraft, descDraft, sectionsDraft)
                             editingMode = false
                         },
@@ -359,5 +436,126 @@ fun TemplateManagerSheet(
 
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TemplateGuideCard(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onInsertStarter: (String) -> Unit
+) {
+    val smooth = RecruitTapeTokens.prefs.smoothAnimations
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (smooth) spring(dampingRatio = 0.8f, stiffness = 360f) else tween(0),
+        label = "templateGuideChevron"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("template_guide_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lightbulb,
+                        contentDescription = null,
+                        tint = RecruitTapeTokens.colors.studioAccent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "Template guide & quick starters",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Hide template guide" else "Show template guide",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = chevronRot }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(if (smooth) 200 else 0)) + fadeIn(tween(if (smooth) 180 else 0)),
+                exit = shrinkVertically(tween(if (smooth) 160 else 0)) + fadeOut(tween(if (smooth) 140 else 0))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                    GuideTipRow("1.", "Leave blank for a clean, topic-neutral summary of any recording.")
+                    GuideTipRow("2.", "Use ## Heading lines to lock in the exact sections you want.")
+                    GuideTipRow("3.", "Add a 1-line cue under a heading (e.g. \"- 3 bullets max\").")
+
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Optional starters (tap to insert)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TEMPLATE_STARTERS.forEach { starter ->
+                            SuggestionChip(
+                                onClick = { onInsertStarter(starter.sections) },
+                                label = {
+                                    Text(
+                                        text = starter.label,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideTipRow(number: String, text: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = number,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = RecruitTapeTokens.colors.studioAccent
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
