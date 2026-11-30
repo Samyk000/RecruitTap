@@ -54,7 +54,7 @@ data class RecruitTapeExtendedColors(
 
 @Immutable
 data class AppUiPreferences(
-    val isDarkTheme: Boolean = true,
+    val isDarkTheme: Boolean = false,
     val accentColor: AppAccentColor = AppAccentColor.STUDIO_RED,
     val readingTextScale: ReadingTextScale = ReadingTextScale.DEFAULT,
     val hapticsEnabled: Boolean = true,
@@ -132,7 +132,7 @@ private fun scaledTypography(scale: ReadingTextScale): Typography {
 
 @Composable
 fun RecruitTapeTheme(
-    themeMode: AppThemeMode = AppThemeMode.DARK,
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
     accentColor: AppAccentColor = AppAccentColor.STUDIO_RED,
     readingTextScale: ReadingTextScale = ReadingTextScale.DEFAULT,
     hapticsEnabled: Boolean = true,

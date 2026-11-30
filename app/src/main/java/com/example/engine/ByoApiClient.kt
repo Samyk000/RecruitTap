@@ -25,6 +25,21 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "ByoApiClient"
 
+data class OpenRouterModelOption(
+    val id: String,
+    val name: String,
+    val contextLength: Int,
+    val isFree: Boolean
+) {
+    val contextLabel: String
+        get() = when {
+            contextLength >= 1_000_000 -> "${contextLength / 1_000_000}M"
+            contextLength >= 1_000 -> "${contextLength / 1_000}K"
+            contextLength > 0 -> "$contextLength"
+            else -> ""
+        }
+}
+
 class ByoApiClient {
     private val activeStreamCall = AtomicReference<Call?>(null)
 
@@ -72,6 +87,61 @@ class ByoApiClient {
             }
         }
     }
+
+    /**
+     * Fetches the live model catalog from OpenRouter (`GET https://openrouter.ai/api/v1/models`).
+     * Works both with and without an API key so users can browse models (including `:free` models)
+     * before finishing setup.
+     */
+    suspend fun fetchOpenRouterModels(apiKey: String? = null): Result<List<OpenRouterModelOption>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                withTimeout(20_000L) {
+                    val reqBuilder = Request.Builder()
+                        .url("https://openrouter.ai/api/v1/models")
+                        .get()
+                        .addHeader("Accept", "application/json")
+                        .addHeader("X-Title", "RecruitTape")
+                    if (!apiKey.isNullOrBlank()) {
+                        reqBuilder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+                    }
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("OpenRouter returned HTTP ${resp.code}: ${resp.message}")
+                        }
+                        val data = JSONObject(raw).optJSONArray("data")
+                            ?: throw IllegalStateException("Unexpected OpenRouter response format.")
+                        val parsed = ArrayList<OpenRouterModelOption>(data.length())
+                        for (i in 0 until data.length()) {
+                            val obj = data.optJSONObject(i) ?: continue
+                            val id = obj.optString("id").trim()
+                            if (id.isEmpty()) continue
+                            val name = obj.optString("name").trim().ifEmpty { id }
+                            val ctx = obj.optInt("context_length", 0)
+                            val pricing = obj.optJSONObject("pricing")
+                            val promptPrice = pricing?.optString("prompt")?.toDoubleOrNull()
+                            val completionPrice = pricing?.optString("completion")?.toDoubleOrNull()
+                            val isFree = id.endsWith(":free", ignoreCase = true) ||
+                                (promptPrice != null && completionPrice != null &&
+                                    promptPrice == 0.0 && completionPrice == 0.0)
+                            parsed.add(
+                                OpenRouterModelOption(
+                                    id = id,
+                                    name = name,
+                                    contextLength = ctx,
+                                    isFree = isFree
+                                )
+                            )
+                        }
+                        parsed.sortedWith(
+                            compareByDescending<OpenRouterModelOption> { it.isFree }
+                                .thenBy { it.name.lowercase() }
+                        )
+                    }
+                }
+            }
+        }
 
     suspend fun generateChatCompletion(
         baseUrl: String,

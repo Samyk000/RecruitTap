@@ -153,16 +153,16 @@ fun TemplateManagerSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (!editingMode) {
+        if (!editingMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding()
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -171,7 +171,8 @@ fun TemplateManagerSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Summary Templates",
-                            style = MaterialTheme.typography.headlineSmall
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
                             text = "Pick a layout or create a blank general-purpose template for any topic.",
@@ -336,85 +337,43 @@ fun TemplateManagerSheet(
                         }
                     }
                 }
-            } else {
-                // Custom Template Editor Form
+
+                Spacer(Modifier.height(16.dp))
+            }
+        } else {
+            // Custom Template Editor: Pinned Top Action Bar (Cancel · Title · Save) above scrollable fields
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { editingMode = false }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to templates")
-                    }
-                    Text(
-                        text = if (editingId == null) "New Template" else "Edit Template",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                }
-
-                if (!validationError.isNullOrBlank()) {
-                    InlineStatusBanner(
-                        message = validationError!!,
-                        isError = true,
-                        onDismiss = { validationError = null }
-                    )
-                }
-
-                OutlinedTextField(
-                    value = titleDraft,
-                    onValueChange = { titleDraft = it },
-                    label = { Text("Template Name") },
-                    placeholder = { Text("e.g. Weekly Sync, Lecture Notes, Client Call") },
-                    singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("template_title_input")
-                )
-
-                OutlinedTextField(
-                    value = descDraft,
-                    onValueChange = { descDraft = it },
-                    label = { Text("Focus or Tone (optional)") },
-                    placeholder = { Text("e.g. Short bullet points focused on takeaways") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Clean, minimal collapsible Template Guide + optional 1-tap starters
-                TemplateGuideCard(
-                    expanded = guideExpanded,
-                    onToggle = { guideExpanded = !guideExpanded },
-                    onInsertStarter = { starterSections ->
-                        sectionsDraft = starterSections
-                    }
-                )
-
-                OutlinedTextField(
-                    value = sectionsDraft,
-                    onValueChange = { sectionsDraft = it },
-                    label = { Text("Sections & Instructions (optional)") },
-                    placeholder = { Text("Leave empty for an open, natural summary — or add ## headings…") },
-                    supportingText = {
-                        Text("Blank templates summarize any topic naturally without forcing fixed sections.")
-                    },
-                    minLines = 6,
-                    maxLines = 13,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("template_sections_input")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    OutlinedButton(
+                    TextButton(
                         onClick = { editingMode = false },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .height(44.dp)
+                            .testTag("cancel_custom_template_button")
                     ) {
-                        Text("Cancel")
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
+
+                    Text(
+                        text = if (editingId == null) "New Template" else "Edit Template",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+
                     Button(
                         onClick = {
                             if (titleDraft.trim().isEmpty()) {
@@ -424,17 +383,83 @@ fun TemplateManagerSheet(
                             onSaveCustomTemplate(editingId, titleDraft, descDraft, sectionsDraft)
                             editingMode = false
                         },
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                            .height(40.dp)
                             .testTag("save_custom_template_button")
                     ) {
-                        Text("Save Template")
+                        Text("Save", style = MaterialTheme.typography.labelLarge)
                     }
                 }
-            }
 
-            Spacer(Modifier.height(16.dp))
+                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (!validationError.isNullOrBlank()) {
+                        InlineStatusBanner(
+                            message = validationError!!,
+                            isError = true,
+                            onDismiss = { validationError = null }
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = {
+                            titleDraft = it
+                            if (validationError != null) validationError = null
+                        },
+                        label = { Text("Template Name") },
+                        placeholder = { Text("e.g. Weekly Sync, Lecture Notes, Client Call") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("template_title_input")
+                    )
+
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text("Focus or Tone (optional)") },
+                        placeholder = { Text("e.g. Short bullet points focused on takeaways") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // Clean, minimal collapsible Template Guide + optional 1-tap starters
+                    TemplateGuideCard(
+                        expanded = guideExpanded,
+                        onToggle = { guideExpanded = !guideExpanded },
+                        onInsertStarter = { starterSections ->
+                            sectionsDraft = starterSections
+                        }
+                    )
+
+                    OutlinedTextField(
+                        value = sectionsDraft,
+                        onValueChange = { sectionsDraft = it },
+                        label = { Text("Sections & Instructions (optional)") },
+                        placeholder = { Text("Leave empty for an open, natural summary — or add ## headings…") },
+                        supportingText = {
+                            Text("Blank templates summarize any topic naturally without forcing fixed sections.")
+                        },
+                        minLines = 6,
+                        maxLines = 13,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("template_sections_input")
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
         }
     }
 }

@@ -120,13 +120,18 @@ import com.example.engine.DeviceHardwareProfile
 import com.example.engine.HardwareInspector
 import com.example.engine.ModelCompatibility
 import com.example.engine.ModelFitAdvisor
+import com.example.engine.OpenRouterModelOption
+import com.example.ui.components.ByoSingleLinePresetRow
+import com.example.ui.components.CollapsibleBaseUrlSection
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.InlineStatusBanner
 import com.example.ui.components.MonoMetricBlock
 import com.example.ui.components.MorphingDownloadButton
+import com.example.ui.components.OpenRouterModelBrowserPanel
 import com.example.ui.components.TemplateManagerSheet
+import com.example.ui.components.isOpenRouterBaseUrl
 import com.example.ui.components.pressScale
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.previewAccentAuroraColors
@@ -153,6 +158,9 @@ fun ModelsScreen(
     val summaryTemplates by viewModel.summaryTemplates.collectAsStateWithLifecycle()
     val hardware by viewModel.hardwareProfile.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+    val openRouterModels by viewModel.openRouterModels.collectAsStateWithLifecycle()
+    val loadingOpenRouterModels by viewModel.loadingOpenRouterModels.collectAsStateWithLifecycle()
+    val openRouterError by viewModel.openRouterError.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(SettingsTab.ACTIVE_SETUP) }
     LaunchedEffect(openLocalModelsSignal) {
@@ -367,6 +375,11 @@ fun ModelsScreen(
                 SettingsTab.CLOUD_BYO -> CloudByoTab(
                     settings = settings,
                     testingConnection = feedback.testingConnection,
+                    openRouterModels = openRouterModels,
+                    loadingOpenRouterModels = loadingOpenRouterModels,
+                    openRouterError = openRouterError,
+                    onFetchOpenRouterModels = viewModel::fetchOpenRouterModels,
+                    onDismissOpenRouterError = viewModel::clearOpenRouterError,
                     onSaveByo = { baseUrl, modelId, sttUrl, sttModel, key ->
                         viewModel.saveByoConfig(
                             baseUrl = baseUrl,
@@ -943,11 +956,15 @@ private fun SettingsSectionHeading(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CloudByoTab(
     settings: AppSettings,
     testingConnection: Boolean,
+    openRouterModels: List<OpenRouterModelOption>,
+    loadingOpenRouterModels: Boolean,
+    openRouterError: String?,
+    onFetchOpenRouterModels: (String) -> Unit,
+    onDismissOpenRouterError: () -> Unit,
     onSaveByo: (String, String, String, String, String?) -> Unit,
     onTestConnection: (String, String) -> Unit,
     onClearApiKey: () -> Unit
@@ -968,110 +985,34 @@ private fun CloudByoTab(
             EditorialCard {
                 Text(
                     text = "Quick Provider Presets",
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Tap a preset to populate OpenAI-compatible URLs, then save your API key.",
+                    text = "Tap a preset to configure the provider endpoint automatically, then save your API key.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-                // Single-line compact 4-provider preset row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val presets = listOf(
-                        Triple("OpenRouter", "openrouter.ai") {
-                            byoBaseUrl = "https://openrouter.ai/api/v1"
-                            byoModelId = "openai/gpt-4o-mini"
-                        },
-                        Triple("OpenAI", "api.openai.com") {
-                            byoBaseUrl = "https://api.openai.com/v1"
-                            byoModelId = "gpt-4o-mini"
-                            byoSttUrl = "https://api.openai.com/v1"
-                            byoSttModel = "whisper-1"
-                        },
-                        Triple("Groq", "api.groq.com") {
-                            byoBaseUrl = "https://api.groq.com/openai/v1"
-                            byoModelId = "llama-3.3-70b-versatile"
-                            byoSttUrl = "https://api.groq.com/openai/v1"
-                            byoSttModel = "whisper-large-v3-turbo"
-                        },
-                        Triple("Ollama", "11434") {
-                            byoBaseUrl = "http://127.0.0.1:11434/v1"
-                            byoModelId = "qwen2.5:3b"
-                        }
-                    )
-                    presets.forEach { (label, urlMarker, onPick) ->
-                        val isActive = byoBaseUrl.contains(urlMarker, ignoreCase = true)
-                        val interaction = remember { MutableInteractionSource() }
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .pressScale(interaction)
-                                .testTag("byo_preset_${label.lowercase()}"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isActive) {
-                                RecruitTapeTokens.colors.studioAccentContainer
-                            } else {
-                                MaterialTheme.colorScheme.background
-                            },
-                            border = BorderStroke(
-                                width = if (isActive) 1.4.dp else 1.dp,
-                                color = if (isActive) {
-                                    RecruitTapeTokens.colors.studioAccent
-                                } else {
-                                    RecruitTapeTokens.colors.hairlineStrong
-                                }
-                            ),
-                            interactionSource = interaction,
-                            onClick = onPick
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (isActive) {
-                                        RecruitTapeTokens.colors.studioAccent
-                                    } else {
-                                        MaterialTheme.colorScheme.onBackground
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
+                ByoSingleLinePresetRow(
+                    currentBaseUrl = byoBaseUrl,
+                    onSelectPreset = { preset ->
+                        byoBaseUrl = preset.llmBaseUrl
+                        byoModelId = preset.defaultLlmModel
+                        preset.sttBaseUrl?.let { byoSttUrl = it }
+                        preset.defaultSttModel?.let { byoSttModel = it }
                     }
-                }
+                )
             }
         }
 
         item {
             EditorialCard {
                 Text(
-                    text = "Cloud LLM Endpoint",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = byoBaseUrl,
-                    onValueChange = { byoBaseUrl = it },
-                    label = { Text("LLM Base URL (OpenAI-compatible)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byo_base_url_input")
+                    text = "Cloud LLM Model",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -1084,21 +1025,27 @@ private fun CloudByoTab(
                         .testTag("byo_model_id_input")
                 )
 
+                if (isOpenRouterBaseUrl(byoBaseUrl)) {
+                    Spacer(Modifier.height(10.dp))
+                    OpenRouterModelBrowserPanel(
+                        selectedModelId = byoModelId,
+                        models = openRouterModels,
+                        isLoading = loadingOpenRouterModels,
+                        errorMessage = openRouterError,
+                        onFetchModels = { onFetchOpenRouterModels(apiKeyDraft) },
+                        onDismissError = onDismissOpenRouterError,
+                        onSelectModel = { picked -> byoModelId = picked.id }
+                    )
+                }
+
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
                 Spacer(Modifier.height(14.dp))
 
                 Text(
-                    text = "Cloud Voice (STT) Endpoint",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = byoSttUrl,
-                    onValueChange = { byoSttUrl = it },
-                    label = { Text("Voice STT Base URL (OpenAI / Groq Whisper API)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    text = "Cloud Voice (STT) Model",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -1121,7 +1068,7 @@ private fun CloudByoTab(
                             if (settings.hasByoApiKey) {
                                 "API Key (Saved & Keystore-Encrypted — enter to replace)"
                             } else {
-                                "BYO API Key (leave blank for Local Ollama)"
+                                "BYO API Key (leave blank for Local)"
                             }
                         )
                     },
@@ -1143,6 +1090,16 @@ private fun CloudByoTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("byo_api_key_input")
+                )
+
+                Spacer(Modifier.height(12.dp))
+                CollapsibleBaseUrlSection(
+                    showLlmUrl = true,
+                    llmBaseUrl = byoBaseUrl,
+                    onLlmBaseUrlChange = { byoBaseUrl = it },
+                    showSttUrl = true,
+                    sttBaseUrl = byoSttUrl,
+                    onSttBaseUrlChange = { byoSttUrl = it }
                 )
 
                 Spacer(Modifier.height(14.dp))
@@ -1228,7 +1185,8 @@ private fun ModelCatalogCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = model.name,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(

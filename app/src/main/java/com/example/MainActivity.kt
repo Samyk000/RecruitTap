@@ -31,8 +31,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(ObsidianCanvas.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(ObsidianCanvas.toArgb())
+            statusBarStyle = SystemBarStyle.light(ArchivalPaper.toArgb(), ArchivalPaper.toArgb()),
+            navigationBarStyle = SystemBarStyle.light(ArchivalPaper.toArgb(), ArchivalPaper.toArgb())
         )
         configureAdaptiveRefreshRate()
         dispatchNotificationIntent(intent)
@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(ObsidianCanvas)
+                        .background(ArchivalPaper)
                 )
                 return@setContent
             }

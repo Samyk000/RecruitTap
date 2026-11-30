@@ -40,10 +40,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -52,10 +55,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Lifecycle- and pager-visibility-aware animation clock for onboarding mini-scenes.
+ * Lifecycle- and pager-visibility-aware animation clock for onboarding hero scenes.
  * Stops completely when off-page, backgrounded, or when Smooth Animations is disabled.
  */
 @Composable
@@ -94,9 +99,10 @@ private fun rememberSceneTimeSec(isActive: Boolean): Float {
 }
 
 /**
- * Onboarding Slide 1 Hero: Animated Obsidian Glass UI Mini-Scene
- * Live multi-bar acoustic waveform flowing seamlessly through a glowing energy conduit into
- * speaker-attributed structured summary notes with a clickable timestamp pill.
+ * Onboarding Slide 1 Hero — Minimal Editorial Fluid-Line Art & Prism Node Scene:
+ * Three translucent harmonic Bezier acoustic ribbons flow gently from the left into a
+ * luminous central prism node, resolving effortlessly into structured speaker-separated
+ * summary bars with a soft traveling highlight and clickable timestamp badge.
  */
 @Composable
 fun AnimatedWaveToNotesScene(
@@ -106,312 +112,314 @@ fun AnimatedWaveToNotesScene(
     val t = rememberSceneTimeSec(isActive)
     val colors = RecruitTapeTokens.colors
     val isDark = RecruitTapeTokens.prefs.isDarkTheme
-    val surfaceBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.88f else 0.96f)
-    val innerChamberBg = MaterialTheme.colorScheme.background.copy(alpha = if (isDark) 0.72f else 0.88f)
-    val mutedLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.28f else 0.22f)
-    val brightLineColor = MaterialTheme.colorScheme.onBackground.copy(alpha = if (isDark) 0.82f else 0.76f)
+    val surfaceBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.88f else 0.98f)
+    val borderBrush = Brush.verticalGradient(
+        listOf(
+            if (isDark) colors.dockBorderTop else colors.hairlineStrong.copy(alpha = 0.65f),
+            if (isDark) colors.dockBorderBottom else colors.hairline
+        )
+    )
+    val mutedLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.24f else 0.18f)
+    val brightLineColor = MaterialTheme.colorScheme.onBackground.copy(alpha = if (isDark) 0.85f else 0.72f)
     val speakerA = colors.speakerColors.getOrElse(0) { colors.studioAccent to colors.studioAccentContainer }
     val speakerB = colors.speakerColors.getOrElse(2) { colors.addedInk to colors.addedContainer }
+    val pulse = 0.5f + 0.5f * sin(t * 2.0f)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(198.dp),
-        shape = RoundedCornerShape(22.dp),
+            .height(242.dp),
+        shape = RoundedCornerShape(24.dp),
         color = surfaceBg,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(listOf(colors.dockBorderTop, colors.dockBorderBottom))
-        ),
-        shadowElevation = if (isDark) 10.dp else 4.dp
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, borderBrush),
+        shadowElevation = if (isDark) 6.dp else 3.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Soft ambient aurora bloom behind the glass scene
+            // Minimal flowing harmonic audio ribbons -> central luminous prism -> structured bars
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val pulse = 0.5f + 0.5f * sin(t * 1.6f)
+                val w = size.width
+                val h = size.height
+                val cy = h * 0.54f
+                val prismX = w * 0.45f
+
+                // Soft atmospheric glow centered subtly on the prism node
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            colors.auroraPrimary.copy(alpha = (if (isDark) 0.22f else 0.12f) + pulse * 0.06f),
+                            colors.auroraPrimary.copy(alpha = (if (isDark) 0.22f else 0.11f) + pulse * 0.04f),
+                            colors.auroraSecondary.copy(alpha = if (isDark) 0.08f else 0.04f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.22f, size.height * 0.52f),
-                        radius = size.width * 0.45f
+                        center = Offset(prismX, cy),
+                        radius = w * 0.46f
                     ),
-                    radius = size.width * 0.45f,
-                    center = Offset(size.width * 0.22f, size.height * 0.52f)
+                    radius = w * 0.46f,
+                    center = Offset(prismX, cy)
                 )
+
+                // Subtle fine studio grid dots for architectural precision
+                val dotColor = colors.hairlineStrong.copy(alpha = if (isDark) 0.22f else 0.28f)
+                val step = 22.dp.toPx()
+                var gx = step
+                while (gx < w - step * 0.5f) {
+                    var gy = step
+                    while (gy < h - step * 0.5f) {
+                        drawCircle(color = dotColor, radius = 0.9.dp.toPx(), center = Offset(gx, gy))
+                        gy += step
+                    }
+                    gx += step
+                }
+
+                // 3-strand harmonic fluid audio waves converging gracefully to the center prism node
+                val startX = 18.dp.toPx()
+                val spanW = (prismX - startX).coerceAtLeast(1f)
+                val strands = listOf(
+                    Triple(1.0f, 1.0f, colors.auroraPrimary),
+                    Triple(0.72f, 1.45f, colors.auroraSecondary),
+                    Triple(0.46f, 0.78f, colors.auroraTertiary)
+                )
+                val segments = 44
+                strands.forEachIndexed { strandIdx, (ampScale, freqScale, strandColor) ->
+                    val path = Path()
+                    val phaseShift = strandIdx * 1.35f
+                    for (i in 0..segments) {
+                        val u = i.toFloat() / segments.toFloat()
+                        val x = startX + u * spanW
+                        // Smooth bell envelope tapers neatly to zero at both left edge and prism entry
+                        val envelope = sin(u * PI).toFloat() * (1f - u * 0.28f)
+                        val wave = sin(u * 6.8f * freqScale - t * 2.5f + phaseShift) * 0.68f +
+                            cos(u * 3.6f + t * 1.4f - phaseShift) * 0.32f
+                        val y = cy + wave * (h * 0.21f * ampScale) * envelope
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                strandColor.copy(alpha = 0.08f),
+                                strandColor.copy(alpha = if (strandIdx == 0) 0.88f else 0.52f),
+                                colors.auroraPrimary.copy(alpha = 0.92f)
+                            ),
+                            startX = startX,
+                            endX = prismX
+                        ),
+                        style = Stroke(
+                            width = (if (strandIdx == 0) 2.4.dp else 1.5.dp).toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    )
+                }
+
+                // Subtle luminous photon sliding along the main audio strand toward the prism
+                val photonU = (t * 0.42f) % 1f
+                val photonX = startX + photonU * spanW
+                val photonEnv = sin(photonU * PI).toFloat() * (1f - photonU * 0.28f)
+                val photonY = cy + (sin(photonU * 6.8f - t * 2.5f) * 0.68f +
+                    cos(photonU * 3.6f + t * 1.4f) * 0.32f) * (h * 0.21f) * photonEnv
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            colors.auroraSecondary.copy(alpha = if (isDark) 0.16f else 0.08f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.78f, size.height * 0.45f),
-                        radius = size.width * 0.44f
+                        colors = listOf(colors.auroraPrimary.copy(alpha = 0.8f), Color.Transparent),
+                        center = Offset(photonX, photonY),
+                        radius = 10.dp.toPx()
                     ),
-                    radius = size.width * 0.44f,
-                    center = Offset(size.width * 0.78f, size.height * 0.45f)
+                    radius = 10.dp.toPx(),
+                    center = Offset(photonX, photonY)
                 )
-            }
+                drawCircle(
+                    color = if (isDark) Color.White else colors.auroraPrimary,
+                    radius = 2.6.dp.toPx(),
+                    center = Offset(photonX, photonY)
+                )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // LEFT MINI-CARD: Live Acoustic Capture
-                Surface(
-                    modifier = Modifier
-                        .weight(0.92f)
-                        .height(152.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = innerChamberBg,
-                    border = BorderStroke(1.dp, colors.hairlineStrong.copy(alpha = 0.5f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(11.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val dotAlpha = 0.55f + 0.45f * sin(t * 3.4f)
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.studioAccent.copy(alpha = dotAlpha))
-                            )
-                            Text(
-                                text = "LIVE AUDIO",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = TelemetryMonoFamily,
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 0.8.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                // Connecting fine hairline rays fanning gently from prism to structured note rows
+                val notesLeft = prismX + 24.dp.toPx()
+                val notesRight = w - 18.dp.toPx()
+                val notesWidth = (notesRight - notesLeft).coerceAtLeast(1f)
+                val rowFracs = listOf(0.88f, 0.72f, 0.94f, 0.64f)
+                val rowH = 6.5.dp.toPx()
+                val rowGap = 15.dp.toPx()
+                val totalRowsH = rowFracs.size * rowH + (rowFracs.size - 1) * rowGap
+                val startRowY = cy - totalRowsH / 2f + 10.dp.toPx()
+                val sweep = ((t * 0.48f) % 1.45f) - 0.22f
 
-                        // Living multi-bar acoustic waveform
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(72.dp)
-                        ) {
-                            val barCount = 11
-                            val slotW = size.width / barCount
-                            val barW = (slotW * 0.52f).coerceAtLeast(3.dp.toPx())
-                            val midY = size.height / 2f
-                            val maxHalfH = size.height * 0.45f
+                rowFracs.forEachIndexed { idx, frac ->
+                    val y = startRowY + idx * (rowH + rowGap)
+                    val rowMidY = y + rowH / 2f
+                    val highlight = (1f - abs((idx * 0.26f) - sweep) * 2.3f).coerceIn(0f, 1f)
 
-                            for (i in 0 until barCount) {
-                                val norm = (i.toFloat() / (barCount - 1)) - 0.5f
-                                val bell = 1f - (norm * norm * 2.5f).coerceIn(0f, 0.72f)
-                                val w1 = sin(t * 3.8f + i * 0.72f) * 0.5f + 0.5f
-                                val w2 = sin(t * 2.3f - i * 1.15f) * 0.5f + 0.5f
-                                val amp = (0.18f + (w1 * 0.55f + w2 * 0.45f) * 0.82f) * bell
-                                val halfH = (maxHalfH * amp).coerceAtLeast(4.dp.toPx())
-                                val x = i * slotW + (slotW - barW) / 2f
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(colors.auroraPrimary, colors.auroraSecondary, colors.auroraTertiary),
-                                        startY = midY - halfH,
-                                        endY = midY + halfH
-                                    ),
-                                    topLeft = Offset(x, midY - halfH),
-                                    size = Size(barW, halfH * 2f),
-                                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
-                                )
-                            }
-                        }
+                    // Delicate fan connector from prism node to each note bullet
+                    val rayPath = Path().apply {
+                        moveTo(prismX + 10.dp.toPx(), cy)
+                        cubicTo(
+                            prismX + 16.dp.toPx(), cy,
+                            notesLeft - 10.dp.toPx(), rowMidY,
+                            notesLeft - 2.dp.toPx(), rowMidY
+                        )
+                    }
+                    drawPath(
+                        path = rayPath,
+                        color = (if (idx % 2 == 0) colors.studioAccent else colors.addedInk)
+                            .copy(alpha = 0.18f + highlight * 0.36f),
+                        style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round)
+                    )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "02:14",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = TelemetryMonoFamily,
-                                    fontSize = 10.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "16kHz",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = TelemetryMonoFamily,
-                                    fontSize = 9.5.sp
-                                ),
-                                color = colors.addedInk
-                            )
-                        }
+                    // Speaker-coded bullet node
+                    drawCircle(
+                        color = if (idx % 2 == 0) speakerA.first else speakerB.first,
+                        radius = (2.6f + highlight * 0.8f).dp.toPx(),
+                        center = Offset(notesLeft + 3.dp.toPx(), rowMidY)
+                    )
+
+                    // Clean note line pill
+                    val barStart = notesLeft + 12.dp.toPx()
+                    val barW = (notesWidth - 12.dp.toPx()) * frac
+                    drawRoundRect(
+                        color = mutedLineColor,
+                        topLeft = Offset(barStart, y),
+                        size = Size(barW, rowH),
+                        cornerRadius = CornerRadius(rowH / 2f, rowH / 2f)
+                    )
+                    if (highlight > 0.04f) {
+                        drawRoundRect(
+                            color = brightLineColor.copy(alpha = highlight * 0.42f),
+                            topLeft = Offset(barStart, y),
+                            size = Size(barW * (0.42f + highlight * 0.58f), rowH),
+                            cornerRadius = CornerRadius(rowH / 2f, rowH / 2f)
+                        )
                     }
                 }
 
-                // CENTER CONDUIT: Flowing luminous energy pulse (Audio -> Notes)
-                Canvas(
-                    modifier = Modifier
-                        .width(26.dp)
-                        .height(40.dp)
+                // Central luminous Prism Node (breathing outer ring + clean inner studio core)
+                val ringR = (13.dp + (pulse * 3f).dp).toPx()
+                drawCircle(
+                    color = colors.studioAccent.copy(alpha = 0.16f + pulse * 0.14f),
+                    radius = ringR,
+                    center = Offset(prismX, cy),
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+                drawCircle(
+                    color = surfaceBg,
+                    radius = 10.dp.toPx(),
+                    center = Offset(prismX, cy)
+                )
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(colors.auroraPrimary, colors.auroraSecondary)
+                    ),
+                    radius = 10.dp.toPx(),
+                    center = Offset(prismX, cy),
+                    style = Stroke(width = 1.8.dp.toPx())
+                )
+                drawCircle(
+                    color = colors.studioAccent,
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(prismX, cy)
+                )
+            }
+
+            // Minimal crisp floating top telemetry strip (Audio -> Smart Notes)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val cy = size.height / 2f
-                    drawLine(
-                        color = colors.hairlineStrong.copy(alpha = 0.65f),
-                        start = Offset(0f, cy),
-                        end = Offset(size.width, cy),
-                        strokeWidth = 1.6.dp.toPx(),
-                        cap = StrokeCap.Round
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.studioAccent.copy(alpha = 0.5f + 0.5f * pulse))
                     )
-                    val travel = (t * 0.72f) % 1f
-                    val px = travel * size.width
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(colors.auroraPrimary.copy(alpha = 0.9f), Color.Transparent),
-                            center = Offset(px, cy),
-                            radius = 9.dp.toPx()
+                    Text(
+                        text = "LIVE CAPTURE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = TelemetryMonoFamily,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp
                         ),
-                        radius = 9.dp.toPx(),
-                        center = Offset(px, cy)
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 2.6.dp.toPx(),
-                        center = Offset(px, cy)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                // RIGHT MINI-CARD: Speaker-Separated Structured Notes
-                Surface(
-                    modifier = Modifier
-                        .weight(1.22f)
-                        .height(152.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = innerChamberBg,
-                    border = BorderStroke(1.dp, colors.studioAccent.copy(alpha = 0.34f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(11.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = speakerA.second,
+                        border = BorderStroke(0.8.dp, speakerA.first.copy(alpha = 0.35f))
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = colors.studioAccent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "SMART NOTES",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = TelemetryMonoFamily,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = colors.studioAccent
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = colors.studioAccentContainer
-                            ) {
-                                Text(
-                                    text = "02:14",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = TelemetryMonoFamily,
-                                        fontSize = 9.sp
-                                    ),
-                                    color = colors.studioAccent,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "Alex",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            color = speakerA.first,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = speakerB.second,
+                        border = BorderStroke(0.8.dp, speakerB.first.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Manager",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            color = speakerB.first,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
 
-                        // Diarized Speaker Pills
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = speakerA.second,
-                                border = BorderStroke(0.8.dp, speakerA.first.copy(alpha = 0.4f))
-                            ) {
-                                Text(
-                                    text = "Alex",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    color = speakerA.first,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = speakerB.second,
-                                border = BorderStroke(0.8.dp, speakerB.first.copy(alpha = 0.4f))
-                            ) {
-                                Text(
-                                    text = "Manager",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    color = speakerB.first,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        // Animated structured note skeleton lines with soft traveling shimmer
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(66.dp)
-                        ) {
-                            val rows = listOf(0.92f, 0.76f, 0.86f, 0.62f)
-                            val rowH = 6.dp.toPx()
-                            val gap = 10.dp.toPx()
-                            val sweep = ((t * 0.55f) % 1.4f) - 0.2f
-
-                            rows.forEachIndexed { idx, frac ->
-                                val y = idx * (rowH + gap) + 2.dp.toPx()
-                                val bulletX = 3.dp.toPx()
-                                val lineStart = 12.dp.toPx()
-                                val lineW = (size.width - lineStart) * frac
-                                val highlight = (1f - kotlin.math.abs((idx * 0.26f) - sweep) * 2.2f).coerceIn(0f, 1f)
-
-                                drawCircle(
-                                    color = if (idx % 2 == 0) colors.studioAccent else colors.addedInk,
-                                    radius = 2.4.dp.toPx(),
-                                    center = Offset(bulletX, y + rowH / 2f)
-                                )
-                                drawRoundRect(
-                                    color = mutedLineColor,
-                                    topLeft = Offset(lineStart, y),
-                                    size = Size(lineW, rowH),
-                                    cornerRadius = CornerRadius(rowH / 2f, rowH / 2f)
-                                )
-                                if (highlight > 0.05f) {
-                                    drawRoundRect(
-                                        color = brightLineColor.copy(alpha = highlight * 0.42f),
-                                        topLeft = Offset(lineStart, y),
-                                        size = Size(lineW * (0.45f + highlight * 0.55f), rowH),
-                                        cornerRadius = CornerRadius(rowH / 2f, rowH / 2f)
-                                    )
-                                }
-                            }
-                        }
+            // Clean bottom anchor telemetry strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "16kHz · ZERO BOTS",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = TelemetryMonoFamily,
+                        fontSize = 9.5.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.studioAccentContainer,
+                    border = BorderStroke(0.8.dp, colors.studioAccent.copy(alpha = 0.30f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = colors.studioAccent,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "SMART NOTES · 02:14",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = TelemetryMonoFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = colors.studioAccent
+                        )
                     }
                 }
             }
@@ -419,10 +427,33 @@ fun AnimatedWaveToNotesScene(
     }
 }
 
+private data class SampleQaPair(
+    val speakerLabel: String,
+    val question: String,
+    val answer: String,
+    val timestamp: String
+)
+
+private val SAMPLE_QA_PAIRS = listOf(
+    SampleQaPair(
+        speakerLabel = "Q · Recruiter",
+        question = "Is Kotlin Multiplatform a must-have?",
+        answer = "Nice-to-have only — strong Compose + Coroutines is the core requirement.",
+        timestamp = "04:32"
+    ),
+    SampleQaPair(
+        speakerLabel = "Q · Sourcer",
+        question = "What is the target start timeline?",
+        answer = "Aiming for Q2 start, with flexible notice for senior candidates.",
+        timestamp = "09:18"
+    )
+)
+
 /**
- * Onboarding Slide 2 Hero: Animated Obsidian Glass UI Mini-Scene
- * Team Question bubble flowing seamlessly into an auto-detected Hiring Manager Answer card,
- * anchored by a softly breathing local-privacy shield badge.
+ * Onboarding Slide 2 Hero — Minimal Choreographed Q&A Signal Flow Scene:
+ * Smoothly rotates between realistic recruiting Q&A beats, animating a curved cubic-Bezier
+ * signal arc and traveling luminous spark from the Team Question card into a softly pulsing
+ * Hiring Manager Auto-Lock answer card above an understated privacy strip.
  */
 @Composable
 fun AnimatedHiringQaPrivacyScene(
@@ -432,55 +463,139 @@ fun AnimatedHiringQaPrivacyScene(
     val t = rememberSceneTimeSec(isActive)
     val colors = RecruitTapeTokens.colors
     val isDark = RecruitTapeTokens.prefs.isDarkTheme
-    val surfaceBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.88f else 0.96f)
-    val innerCardBg = MaterialTheme.colorScheme.background.copy(alpha = if (isDark) 0.74f else 0.90f)
+    val surfaceBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.88f else 0.98f)
+    val innerCardBg = MaterialTheme.colorScheme.background.copy(alpha = if (isDark) 0.72f else 0.96f)
+    val borderBrush = Brush.verticalGradient(
+        listOf(
+            if (isDark) colors.dockBorderTop else colors.hairlineStrong.copy(alpha = 0.65f),
+            if (isDark) colors.dockBorderBottom else colors.hairline
+        )
+    )
     val speakerQ = colors.speakerColors.getOrElse(0) { colors.studioAccent to colors.studioAccentContainer }
-    val pulse = 0.5f + 0.5f * sin(t * 2.2f)
+
+    // 5.2-second smooth narrative beat per Q&A pair
+    val cycleDur = 5.2f
+    val cycleIdx = ((t / cycleDur).toInt()) % SAMPLE_QA_PAIRS.size
+    val localPhase = (t % cycleDur) / cycleDur // 0f..1f
+    val pair = SAMPLE_QA_PAIRS[cycleIdx]
+
+    // Gentle fade-in/out envelope across each cycle so transitions feel weightless and fluid
+    val cardAlpha = when {
+        localPhase < 0.08f -> (localPhase / 0.08f).coerceIn(0f, 1f)
+        localPhase > 0.92f -> ((1f - localPhase) / 0.08f).coerceIn(0f, 1f)
+        else -> 1f
+    }
+    val signalProgress = ((localPhase - 0.08f) / 0.34f).coerceIn(0f, 1f)
+    val answerReveal = ((localPhase - 0.30f) / 0.20f).coerceIn(0f, 1f)
+    val lockPulse = 0.5f + 0.5f * sin(t * 2.6f)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(198.dp),
-        shape = RoundedCornerShape(22.dp),
+            .height(242.dp),
+        shape = RoundedCornerShape(24.dp),
         color = surfaceBg,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(listOf(colors.dockBorderTop, colors.dockBorderBottom))
-        ),
-        shadowElevation = if (isDark) 10.dp else 4.dp
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, borderBrush),
+        shadowElevation = if (isDark) 6.dp else 3.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Subtle breathing ambient halo
+            // Subtle architectural canvas: breathing emerald aura + fine curved Bezier signal arc
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+
+                // Soft atmospheric emerald halo behind the Hiring Manager card
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            colors.addedInk.copy(alpha = (if (isDark) 0.16f else 0.09f) + pulse * 0.05f),
+                            colors.addedInk.copy(alpha = (if (isDark) 0.16f else 0.09f) + lockPulse * 0.04f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.72f, size.height * 0.62f),
-                        radius = size.width * 0.52f
+                        center = Offset(w * 0.72f, h * 0.62f),
+                        radius = w * 0.54f
                     ),
-                    radius = size.width * 0.52f,
-                    center = Offset(size.width * 0.72f, size.height * 0.62f)
+                    radius = w * 0.54f,
+                    center = Offset(w * 0.72f, h * 0.62f)
                 )
+
+                // Fine curved Bezier connector running along the left margin from Q -> A
+                val x0 = 26.dp.toPx()
+                val y0 = 62.dp.toPx()
+                val x1 = 44.dp.toPx()
+                val y1 = 104.dp.toPx()
+                val cx0 = x0
+                val cy0 = y0 + (y1 - y0) * 0.62f
+                val cx1 = x0 + (x1 - x0) * 0.25f
+                val cy1 = y1
+
+                val arcPath = Path().apply {
+                    moveTo(x0, y0)
+                    cubicTo(cx0, cy0, cx1, cy1, x1, y1)
+                }
+                drawPath(
+                    path = arcPath,
+                    color = colors.hairlineStrong.copy(alpha = 0.55f),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Animated illuminated trace & glowing node traveling along the Bezier curve
+                val u = signalProgress
+                val inv = 1f - u
+                val px = inv * inv * inv * x0 + 3f * inv * inv * u * cx0 + 3f * inv * u * u * cx1 + u * u * u * x1
+                val py = inv * inv * inv * y0 + 3f * inv * inv * u * cy0 + 3f * inv * u * u * cy1 + u * u * u * y1
+
+                drawPath(
+                    path = arcPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            speakerQ.first.copy(alpha = 0.55f * cardAlpha),
+                            colors.addedInk.copy(alpha = (0.35f + 0.55f * answerReveal) * cardAlpha)
+                        ),
+                        startY = y0,
+                        endY = y1
+                    ),
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                if (signalProgress in 0.02f..0.98f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(colors.addedInk.copy(alpha = 0.85f), Color.Transparent),
+                            center = Offset(px, py),
+                            radius = 9.dp.toPx()
+                        ),
+                        radius = 9.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                    drawCircle(
+                        color = if (isDark) Color.White else colors.addedInk,
+                        radius = 2.6.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Mini Glass Card: Team Question
+                // Top Question Card
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(15.dp),
                     color = innerCardBg,
                     border = BorderStroke(1.dp, speakerQ.first.copy(alpha = 0.30f)),
-                    modifier = Modifier.fillMaxWidth(0.88f)
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .graphicsLayer {
+                            alpha = cardAlpha
+                            translationY = (1f - cardAlpha) * 4.dp.toPx()
+                        }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -489,65 +604,50 @@ fun AnimatedHiringQaPrivacyScene(
                             color = speakerQ.second
                         ) {
                             Text(
-                                text = "Q · Team",
+                                text = pair.speakerLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = TelemetryMonoFamily,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
                                 color = speakerQ.first,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                         Text(
-                            text = "Is Kotlin Multiplatform required?",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            text = pair.question,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
                             color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Animated Vertical Energy Connector
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(14.dp)
-                        .padding(start = 28.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Canvas(modifier = Modifier.size(width = 16.dp, height = 14.dp)) {
-                        val cx = size.width / 2f
-                        drawLine(
-                            color = colors.hairlineStrong,
-                            start = Offset(cx, 0f),
-                            end = Offset(cx, size.height),
-                            strokeWidth = 1.5.dp.toPx()
-                        )
-                        val py = ((t * 0.9f) % 1f) * size.height
-                        drawCircle(
-                            color = colors.addedInk,
-                            radius = 2.6.dp.toPx(),
-                            center = Offset(cx, py)
-                        )
-                    }
-                }
-
-                // Middle Elevated Card: Auto-Detected Hiring Manager Answer
+                // Elevated Auto-Detected Hiring Manager Answer Card
                 Surface(
-                    shape = RoundedCornerShape(15.dp),
+                    shape = RoundedCornerShape(17.dp),
                     color = innerCardBg,
                     border = BorderStroke(
-                        width = 1.2.dp,
-                        color = colors.addedInk.copy(alpha = 0.32f + pulse * 0.25f)
+                        width = 1.3.dp,
+                        color = colors.addedInk.copy(alpha = (0.28f + 0.34f * answerReveal + 0.10f * lockPulse))
                     ),
+                    shadowElevation = if (isDark) 2.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp)
+                        .padding(start = 28.dp)
+                        .graphicsLayer {
+                            val effective = cardAlpha * (0.45f + 0.55f * answerReveal)
+                            alpha = effective
+                            translationY = (1f - answerReveal) * 5.dp.toPx()
+                        }
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -562,10 +662,10 @@ fun AnimatedHiringQaPrivacyScene(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
                                     tint = colors.addedInk,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "HIRING MANAGER · ANSWER",
+                                    text = "HIRING MANAGER · AUTO-MATCHED",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = TelemetryMonoFamily,
                                         fontSize = 9.5.sp,
@@ -579,39 +679,42 @@ fun AnimatedHiringQaPrivacyScene(
                                 color = colors.studioAccentContainer
                             ) {
                                 Text(
-                                    text = "04:32",
+                                    text = pair.timestamp,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = TelemetryMonoFamily,
-                                        fontSize = 9.sp
+                                        fontSize = 9.5.sp
                                     ),
                                     color = colors.studioAccent,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Text(
-                            text = "Nice-to-have only — strong Compose + Coroutines is the core must-have.",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.8.sp, lineHeight = 15.5.sp),
+                            text = pair.answer,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp
+                            ),
                             color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 2
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Spacer(Modifier.height(2.dp))
-
-                // Bottom Private On-Device Badge Strip
+                // Bottom Privacy & Cycle Dots Anchor Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = colors.addedContainer.copy(alpha = if (isDark) 0.72f else 0.90f),
-                        border = BorderStroke(1.dp, colors.addedInk.copy(alpha = 0.30f + pulse * 0.16f))
+                        color = colors.addedContainer.copy(alpha = if (isDark) 0.72f else 0.92f),
+                        border = BorderStroke(1.dp, colors.addedInk.copy(alpha = 0.28f + lockPulse * 0.14f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -622,12 +725,31 @@ fun AnimatedHiringQaPrivacyScene(
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
-                                text = "100% On-Device · Zero Meeting Bots",
+                                text = "Private On-Device · Zero Bots",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
                                 color = colors.addedInk
+                            )
+                        }
+                    }
+
+                    // Minimal subtle beat indicator showing live Q&A rotation
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SAMPLE_QA_PAIRS.indices.forEach { idx ->
+                            val active = idx == cycleIdx
+                            Box(
+                                modifier = Modifier
+                                    .height(5.dp)
+                                    .width(if (active) 16.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active) colors.addedInk else colors.hairlineStrong
+                                    )
                             )
                         }
                     }

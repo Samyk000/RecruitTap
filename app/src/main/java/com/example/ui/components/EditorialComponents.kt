@@ -499,10 +499,18 @@ fun EditorialCard(
         )
     }
 
+    val resolvedContentColor = when (containerColor) {
+        MaterialTheme.colorScheme.surface -> MaterialTheme.colorScheme.onSurface
+        MaterialTheme.colorScheme.background -> MaterialTheme.colorScheme.onBackground
+        MaterialTheme.colorScheme.surfaceVariant -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = resolvedContainer,
+        contentColor = resolvedContentColor,
         border = borderStroke,
         shadowElevation = if (isDark) 0.dp else 2.dp,
         tonalElevation = 0.dp

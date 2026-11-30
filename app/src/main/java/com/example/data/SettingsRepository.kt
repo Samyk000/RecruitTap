@@ -73,7 +73,7 @@ data class AppSettings(
     val defaultSummaryTemplateId: String = SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID,
     val captureMode: AudioCaptureMode = AudioCaptureMode.SPEAKERPHONE_ROOM,
     val liveTranscriptEnabled: Boolean = true,
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val accentColor: AppAccentColor = AppAccentColor.STUDIO_RED,
     val readingTextScale: ReadingTextScale = ReadingTextScale.DEFAULT,
     val hapticsEnabled: Boolean = true,
@@ -187,7 +187,7 @@ class SettingsRepository(private val context: Context) {
                 ?: AudioCaptureMode.SPEAKERPHONE_ROOM,
             liveTranscriptEnabled = prefs[Keys.LIVE_TRANSCRIPT_ENABLED] ?: true,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
-                ?: AppThemeMode.DARK,
+                ?: AppThemeMode.LIGHT,
             accentColor = prefs[Keys.ACCENT_COLOR]?.let { runCatching { AppAccentColor.valueOf(it) }.getOrNull() }
                 ?: AppAccentColor.STUDIO_RED,
             readingTextScale = prefs[Keys.READING_TEXT_SCALE]?.let { runCatching { ReadingTextScale.valueOf(it) }.getOrNull() }

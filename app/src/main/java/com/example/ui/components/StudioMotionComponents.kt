@@ -53,11 +53,13 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -121,42 +123,45 @@ fun AmbientStudioBackground(
     val auroraB = RecruitTapeTokens.colors.auroraSecondary
     val isDark = RecruitTapeTokens.prefs.isDarkTheme
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(bgColor)
-            .drawWithCache {
-                val topAlphaA = (if (isDark) 0.16f else 0.08f) * intensity
-                val topAlphaB = (if (isDark) 0.10f else 0.05f) * intensity
-                val centerA = Offset(size.width * 0.28f, -size.height * 0.04f)
-                val radiusA = (size.width * 0.92f).coerceAtLeast(1f)
-                val centerB = Offset(size.width * 0.85f, size.height * 0.08f)
-                val radiusB = (size.width * 0.72f).coerceAtLeast(1f)
+    val onBgColor = MaterialTheme.colorScheme.onBackground
+    CompositionLocalProvider(LocalContentColor provides onBgColor) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(bgColor)
+                .drawWithCache {
+                    val topAlphaA = (if (isDark) 0.16f else 0.08f) * intensity
+                    val topAlphaB = (if (isDark) 0.10f else 0.05f) * intensity
+                    val centerA = Offset(size.width * 0.28f, -size.height * 0.04f)
+                    val radiusA = (size.width * 0.92f).coerceAtLeast(1f)
+                    val centerB = Offset(size.width * 0.85f, size.height * 0.08f)
+                    val radiusB = (size.width * 0.72f).coerceAtLeast(1f)
 
-                val brushA = Brush.radialGradient(
-                    colors = listOf(
-                        auroraA.copy(alpha = topAlphaA),
-                        auroraA.copy(alpha = topAlphaA * 0.32f),
-                        Color.Transparent
-                    ),
-                    center = centerA,
-                    radius = radiusA
-                )
-                val brushB = Brush.radialGradient(
-                    colors = listOf(
-                        auroraB.copy(alpha = topAlphaB),
-                        Color.Transparent
-                    ),
-                    center = centerB,
-                    radius = radiusB
-                )
-                onDrawBehind {
-                    drawCircle(brush = brushA, center = centerA, radius = radiusA)
-                    drawCircle(brush = brushB, center = centerB, radius = radiusB)
-                }
-            },
-        content = content
-    )
+                    val brushA = Brush.radialGradient(
+                        colors = listOf(
+                            auroraA.copy(alpha = topAlphaA),
+                            auroraA.copy(alpha = topAlphaA * 0.32f),
+                            Color.Transparent
+                        ),
+                        center = centerA,
+                        radius = radiusA
+                    )
+                    val brushB = Brush.radialGradient(
+                        colors = listOf(
+                            auroraB.copy(alpha = topAlphaB),
+                            Color.Transparent
+                        ),
+                        center = centerB,
+                        radius = radiusB
+                    )
+                    onDrawBehind {
+                        drawCircle(brush = brushA, center = centerA, radius = radiusA)
+                        drawCircle(brush = brushB, center = centerB, radius = radiusB)
+                    }
+                },
+            content = content
+        )
+    }
 }
 
 /**
@@ -982,12 +987,12 @@ fun ShimmeringSummaryProgressBar(
 
     Canvas(
         modifier = modifier
-            .height(10.dp)
+            .height(14.dp)
             .clip(RoundedCornerShape(999.dp))
     ) {
         val corner = CornerRadius(size.height / 2f, size.height / 2f)
 
-        // Recessed capsule track with crisp hairline rim
+        // Sculpted glass capsule track with crisp hairline rim
         drawRoundRect(
             color = trackColor,
             size = size,
@@ -1001,7 +1006,7 @@ fun ShimmeringSummaryProgressBar(
         )
 
         if (isIndeterminate || progress == null) {
-            val pillW = (size.width * 0.34f).coerceAtLeast(size.height * 3f)
+            val pillW = (size.width * 0.36f).coerceAtLeast(size.height * 3f)
             val travel = size.width + pillW
             val startX = (shimmerShift.value.coerceIn(-0.35f, 1.35f) + 0.35f) / 1.70f * travel - pillW
             val clampedStart = startX.coerceIn(0f, size.width)
@@ -1011,11 +1016,11 @@ fun ShimmeringSummaryProgressBar(
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
-                            colors.auroraPrimary.copy(alpha = 0.25f),
+                            colors.auroraPrimary.copy(alpha = 0.22f),
                             colors.auroraPrimary,
                             colors.auroraSecondary,
                             colors.auroraTertiary,
-                            colors.auroraPrimary.copy(alpha = 0.25f)
+                            colors.auroraPrimary.copy(alpha = 0.22f)
                         ),
                         startX = startX,
                         endX = startX + pillW
@@ -1028,80 +1033,82 @@ fun ShimmeringSummaryProgressBar(
             return@Canvas
         }
 
+        // Exact proportional width matching the numeric percentage readout 1:1
         val clampedProgress = progress.coerceIn(0.01f, 1f)
-        val fillW = (size.width * clampedProgress).coerceAtLeast(size.height)
-
-        // Multi-stop aurora liquid fill
-        val fillBrush = Brush.horizontalGradient(
-            colors = listOf(
-                colors.auroraPrimary,
-                colors.auroraSecondary,
-                colors.auroraTertiary
-            ),
-            startX = 0f,
-            endX = fillW.coerceAtLeast(1f)
-        )
-        drawRoundRect(
-            brush = fillBrush,
-            size = Size(fillW, size.height),
-            cornerRadius = corner
-        )
-
-        // Upper liquid specular highlight strip
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.34f else 0.42f),
-                    Color.Transparent
-                ),
-                startY = 0f,
-                endY = size.height * 0.58f
-            ),
-            size = Size(fillW, size.height * 0.58f),
-            cornerRadius = corner
-        )
-
-        // Smooth travelling liquid sheen wave inside the filled bar
-        if (smooth && fillW > size.height * 1.8f) {
-            val sheenCenter = shimmerShift.value * fillW
-            val sheenHalfW = (fillW * 0.32f).coerceAtLeast(26.dp.toPx())
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.44f),
-                        Color.Transparent
-                    ),
-                    startX = sheenCenter - sheenHalfW,
-                    endX = sheenCenter + sheenHalfW
-                ),
-                size = Size(fillW, size.height),
-                cornerRadius = corner
+        val fillW = (size.width * clampedProgress).coerceIn(size.height * 0.55f, size.width)
+        val fillPath = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    rect = Rect(0f, 0f, fillW, size.height),
+                    cornerRadius = corner
+                )
             )
         }
 
-        // Radiant leading-edge energy spark pearl (keeps eye-tracking alive and fluid)
-        if (clampedProgress < 0.995f) {
-            val tipCenter = Offset((fillW - size.height * 0.5f).coerceAtLeast(size.height * 0.5f), size.height / 2f)
-            val glowRadius = size.height * (1.25f + sparkBreath.value * 0.35f)
-            drawCircle(
-                brush = Brush.radialGradient(
+        clipPath(fillPath) {
+            // Multi-stop liquid studio gradient fill
+            drawRect(
+                brush = Brush.horizontalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.85f * sparkBreath.value),
-                        colors.auroraTertiary.copy(alpha = 0.45f * sparkBreath.value),
+                        colors.auroraPrimary,
+                        colors.auroraSecondary,
+                        colors.auroraTertiary
+                    ),
+                    startX = 0f,
+                    endX = size.width
+                ),
+                size = Size(fillW, size.height)
+            )
+
+            // Crisp top specular reflection strip
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isDark) 0.30f else 0.42f),
                         Color.Transparent
                     ),
-                    center = tipCenter,
-                    radius = glowRadius
+                    startY = 0f,
+                    endY = size.height * 0.52f
                 ),
-                radius = glowRadius,
-                center = tipCenter
+                size = Size(fillW, size.height * 0.52f)
             )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.92f),
-                radius = size.height * 0.24f,
-                center = tipCenter
-            )
+
+            // Silky travelling liquid sheen across filled width
+            if (smooth && fillW > size.height) {
+                val sheenCenter = shimmerShift.value * fillW
+                val sheenHalfW = (fillW * 0.34f).coerceAtLeast(32.dp.toPx())
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (isDark) 0.36f else 0.48f),
+                            Color.Transparent
+                        ),
+                        startX = sheenCenter - sheenHalfW,
+                        endX = sheenCenter + sheenHalfW
+                    ),
+                    size = Size(fillW, size.height)
+                )
+            }
+
+            // Soft luminous edge pulse right at the leading edge
+            if (clampedProgress < 0.995f) {
+                val tipX = (fillW - size.height * 0.36f).coerceAtLeast(size.height * 0.36f)
+                val tipCenter = Offset(tipX, size.height / 2f)
+                val glowR = size.height * (0.95f + sparkBreath.value * 0.25f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.72f * sparkBreath.value),
+                            Color.Transparent
+                        ),
+                        center = tipCenter,
+                        radius = glowR
+                    ),
+                    radius = glowR,
+                    center = tipCenter
+                )
+            }
         }
     }
 }

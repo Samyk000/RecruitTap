@@ -1183,17 +1183,10 @@ private fun SummaryTabContent(
                         val rawProgress = detail.summaryProgress.coerceIn(0.01f, 0.99f)
                         val animatedBarProgress by animateFloatAsState(
                             targetValue = rawProgress,
-                            animationSpec = tween(durationMillis = 140),
+                            animationSpec = tween(durationMillis = 240),
                             label = "summarySyncedBarProgress"
                         )
                         val exactPercent = (animatedBarProgress * 100f).roundToInt().coerceIn(1, 99)
-                        val etaPart = detail.summaryEtaSeconds?.let { sec ->
-                            when {
-                                sec <= 1 -> "~1s left"
-                                sec < 60 -> "~${sec}s left"
-                                else -> "~${sec / 60}m ${sec % 60}s left"
-                            }
-                        }
 
                         Column(
                             modifier = Modifier
@@ -1222,35 +1215,38 @@ private fun SummaryTabContent(
                                     modifier = Modifier.testTag("summary_progress_readout")
                                 ) {
                                     Text(
-                                        text = if (etaPart != null) "$exactPercent% · $etaPart" else "$exactPercent%",
-                                        style = MaterialTheme.typography.labelSmall.copy(
+                                        text = "$exactPercent%",
+                                        style = MaterialTheme.typography.labelMedium.copy(
                                             fontFamily = TelemetryMonoFamily,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Bold,
                                             fontFeatureSettings = "tnum"
                                         ),
                                         color = RecruitTapeTokens.colors.studioAccent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
                             }
+                            ShimmeringSummaryProgressBar(
+                                progress = animatedBarProgress,
+                                isIndeterminate = false,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("summary_progress_bar")
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.End
                             ) {
-                                ShimmeringSummaryProgressBar(
-                                    progress = animatedBarProgress,
-                                    isIndeterminate = false,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("summary_progress_bar")
-                                )
                                 TextButton(
                                     onClick = onCancelSummary,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("cancel_summary_button")
                                 ) {
-                                    Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        text = "Cancel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }

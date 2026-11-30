@@ -117,14 +117,6 @@ class ProcessingNotificationHelper(private val context: Context) {
                 append(pct)
                 append("%")
             }
-            if (etaSeconds != null && etaSeconds > 0) {
-                append(" · ~")
-                if (etaSeconds < 60) {
-                    append("${etaSeconds}s left")
-                } else {
-                    append("${etaSeconds / 60}m ${etaSeconds % 60}s left")
-                }
-            }
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_PROGRESS)

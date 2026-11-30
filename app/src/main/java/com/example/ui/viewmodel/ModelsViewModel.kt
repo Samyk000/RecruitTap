@@ -23,6 +23,7 @@ import com.example.engine.DeviceHardwareProfile
 import com.example.engine.HardwareInspector
 import com.example.engine.LocalInferenceBridge
 import com.example.engine.ModelDownloadManager
+import com.example.engine.OpenRouterModelOption
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -69,6 +70,15 @@ class ModelsViewModel(
 
     private val _feedback = MutableStateFlow(ModelsUiFeedback())
     val feedback: StateFlow<ModelsUiFeedback> = _feedback.asStateFlow()
+
+    private val _openRouterModels = MutableStateFlow<List<OpenRouterModelOption>>(emptyList())
+    val openRouterModels: StateFlow<List<OpenRouterModelOption>> = _openRouterModels.asStateFlow()
+
+    private val _loadingOpenRouterModels = MutableStateFlow(false)
+    val loadingOpenRouterModels: StateFlow<Boolean> = _loadingOpenRouterModels.asStateFlow()
+
+    private val _openRouterError = MutableStateFlow<String?>(null)
+    val openRouterError: StateFlow<String?> = _openRouterError.asStateFlow()
 
     fun refreshHardwareProfile(context: Context) {
         _hardwareProfile.value = HardwareInspector.inspect(context)
@@ -339,6 +349,27 @@ class ModelsViewModel(
                     )
                 }
         }
+    }
+
+    fun fetchOpenRouterModels(typedApiKey: String = "") {
+        if (_loadingOpenRouterModels.value) return
+        viewModelScope.launch {
+            _loadingOpenRouterModels.value = true
+            _openRouterError.value = null
+            val keyToUse = typedApiKey.trim().ifEmpty { settingsRepository.getDecryptedByoApiKey() }
+            byoApiClient.fetchOpenRouterModels(keyToUse)
+                .onSuccess { list ->
+                    _openRouterModels.value = list
+                }
+                .onFailure { err ->
+                    _openRouterError.value = err.localizedMessage ?: "Could not load OpenRouter models."
+                }
+            _loadingOpenRouterModels.value = false
+        }
+    }
+
+    fun clearOpenRouterError() {
+        _openRouterError.value = null
     }
 
     companion object {
