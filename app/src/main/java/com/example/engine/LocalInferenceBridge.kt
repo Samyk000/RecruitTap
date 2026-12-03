@@ -388,7 +388,8 @@ class LocalInferenceBridge {
     }
 
     /**
-     * Reads a 16-bit PCM mono WAV file (skipping the 44-byte header) into normalized floats [-1.0, 1.0].
+     * Reads a 16-bit PCM mono WAV file (skipping the 44-byte header) into normalized floats [-1.0, 1.0],
+     * gently lifting very quiet far-field speech clips (without amplifying room silence or clipping).
      */
     private fun read16kMonoWavAsFloats(wavFile: File): FloatArray {
         if (!wavFile.exists() || wavFile.length() <= 44L) return FloatArray(0)
@@ -401,8 +402,21 @@ class LocalInferenceBridge {
         if (sampleCount <= 0) return FloatArray(0)
         val buf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
         val floats = FloatArray(sampleCount)
+        var peak = 0f
+        var sumSq = 0.0
         for (i in 0 until sampleCount) {
-            floats[i] = buf.short.toFloat() / 32768.0f
+            val v = buf.short.toFloat() / 32768.0f
+            floats[i] = v
+            val a = kotlin.math.abs(v)
+            if (a > peak) peak = a
+            sumSq += (v * v).toDouble()
+        }
+        val rms = kotlin.math.sqrt(sumSq / sampleCount).toFloat()
+        if (rms > 0.002f && peak in 0.008f..0.34f) {
+            val gain = (0.68f / peak).coerceIn(1.0f, 3.8f)
+            for (i in 0 until sampleCount) {
+                floats[i] = (floats[i] * gain).coerceIn(-0.98f, 0.98f)
+            }
         }
         return floats
     }

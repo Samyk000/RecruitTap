@@ -59,11 +59,16 @@ class MeetingProcessor(
             )
             onStatusUpdate("Preparing speech segments…")
 
-            // Merge close VAD windows into ~8-22 second chunks so STT preserves sentence context
+            // Build speech chunks with tight pause boundaries + acoustic speaker-change splitting
             val rawVad = repository.getVadSegments(meetingId)
-            val speechChunks = buildTranscriptionChunks(
+            val baseChunks = buildTranscriptionChunks(
                 vadWindows = rawVad.map { VadWindow(it.startMs, it.endMs, it.avgRmsDb, it.isBookmarked) },
                 totalDurationMs = meeting.durationMs
+            )
+            val speechChunks = AcousticDiarizer.refineSpeechChunksForSpeakerTurns(
+                pcm16kWavFile = pcmFile,
+                chunks = baseChunks,
+                maxChunkMs = 12_000L
             )
 
             // Resolve active transcription engine from user selection
@@ -132,11 +137,13 @@ class MeetingProcessor(
                 )
 
                 val sliceFile = File(tempDir, "slice_${meetingId}_$index.wav")
+                val paddedStartMs = (chunk.startMs - 200L).coerceAtLeast(0L)
+                val paddedEndMs = (chunk.endMs + 240L).coerceAtMost(meeting.durationMs.coerceAtLeast(chunk.endMs))
                 val sliced = WavFileWriter.slice16kMonoWav(
                     sourceFile = pcmFile,
                     targetFile = sliceFile,
-                    startMs = chunk.startMs,
-                    endMs = chunk.endMs
+                    startMs = paddedStartMs,
+                    endMs = paddedEndMs
                 )
                 if (!sliced) return@forEachIndexed
 
@@ -195,11 +202,12 @@ class MeetingProcessor(
                 "Separating speakers…"
             )
 
-            val diarized = AcousticDiarizer.autoDetectAndDiarize(
+            val rawDiarized = AcousticDiarizer.autoDetectAndDiarize(
                 pcm16kWavFile = pcmFile,
                 segments = transcribedInputs,
                 maxSpeakers = 6
             )
+            val diarized = coalesceConsecutiveSameSpeakerTurns(rawDiarized)
 
             val existingSpeakers = repository.getSpeakers(meetingId).associateBy { it.speakerKey }
             val speakerKeys = diarized.map { it.speakerKey }.distinct()
@@ -258,21 +266,25 @@ class MeetingProcessor(
     }
 
     /**
-     * Merges adjacent VAD windows separated by < 1.2s up to 22s max chunk length,
-     * skipping long silent stretches while preserving original timeline offsets.
+     * Merges adjacent VAD windows separated by <= 750ms up to 14s so natural phrases never drop words,
+     * while falling back to full-recording coverage if VAD missed softer laptop-speaker playback.
      */
     private fun buildTranscriptionChunks(
         vadWindows: List<VadWindow>,
         totalDurationMs: Long
     ): List<VadWindow> {
-        if (vadWindows.isEmpty()) {
-            // Fallback: chunk whole recording into 20-second segments
+        val vadCoveredMs = vadWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+        val vadLikelyMissedQuietAudio = totalDurationMs >= 3_000L &&
+            (vadWindows.isEmpty() || vadCoveredMs < totalDurationMs * 0.25)
+
+        if (vadLikelyMissedQuietAudio) {
+            // Full coverage fallback: transcribe the entire recording in 12-second windows so zero laptop words are lost
             val chunks = mutableListOf<VadWindow>()
             var pos = 0L
             while (pos < totalDurationMs) {
-                val end = (pos + 20_000L).coerceAtMost(totalDurationMs)
+                val end = (pos + 12_000L).coerceAtMost(totalDurationMs)
                 if (end - pos >= 400L) {
-                    chunks.add(VadWindow(pos, end, -30f))
+                    chunks.add(VadWindow(pos, end, -34f))
                 }
                 pos = end
             }
@@ -288,7 +300,7 @@ class MeetingProcessor(
             val next = vadWindows[i]
             val gap = next.startMs - currentEnd
             val combinedLen = next.endMs - currentStart
-            if (gap <= 1_200L && combinedLen <= 22_000L) {
+            if (gap <= 750L && combinedLen <= 14_000L) {
                 currentEnd = maxOf(currentEnd, next.endMs)
             } else {
                 merged.add(VadWindow(currentStart, currentEnd, currentDb))
@@ -299,6 +311,50 @@ class MeetingProcessor(
         }
         merged.add(VadWindow(currentStart, currentEnd, currentDb))
         return merged
+    }
+
+    /**
+     * Coalesces consecutive turns attributed to the same speaker when separated by a short pause
+     * so solo monologues and multi-sentence answers read smoothly without fragmented 1-line bubbles.
+     */
+    private fun coalesceConsecutiveSameSpeakerTurns(
+        turns: List<AcousticDiarizer.DiarizedSegment>
+    ): List<AcousticDiarizer.DiarizedSegment> {
+        if (turns.size <= 1) return turns
+        val merged = mutableListOf(turns.first())
+        for (i in 1 until turns.size) {
+            val next = turns[i]
+            val prev = merged.last()
+            val gapMs = next.startMs - prev.endMs
+            val combinedTextLen = prev.text.length + next.text.length + 1
+            if (next.speakerKey == prev.speakerKey && gapMs <= 1_800L && combinedTextLen <= 440) {
+                merged[merged.lastIndex] = prev.copy(
+                    endMs = maxOf(prev.endMs, next.endMs),
+                    text = joinDeduplicatingOverlap(prev.text, next.text)
+                )
+            } else {
+                merged.add(next)
+            }
+        }
+        return merged
+    }
+
+    private fun joinDeduplicatingOverlap(prevText: String, nextText: String): String {
+        val prevWords = prevText.trim().split(Regex("\\s+"))
+        val nextWords = nextText.trim().split(Regex("\\s+"))
+        if (prevWords.isEmpty()) return nextText.trim()
+        if (nextWords.isEmpty()) return prevText.trim()
+
+        val maxOverlap = minOf(3, prevWords.size, nextWords.size)
+        for (k in maxOverlap downTo 1) {
+            val tail = prevWords.takeLast(k).map { it.lowercase().trim('.', ',', '!', '?') }
+            val head = nextWords.take(k).map { it.lowercase().trim('.', ',', '!', '?') }
+            if (tail == head) {
+                val remainder = nextWords.drop(k).joinToString(" ")
+                return if (remainder.isBlank()) prevText.trim() else "${prevText.trim()} $remainder"
+            }
+        }
+        return "${prevText.trim()} ${nextText.trim()}"
     }
 
     /**

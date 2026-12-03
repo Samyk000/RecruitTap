@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -632,15 +633,18 @@ private fun TranscriptTabContent(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Transcription Control Card
+        // Transcription Control Card (centered heading & actions for both initial and ready states)
         item {
             EditorialCard {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Transcribe,
                             contentDescription = null,
@@ -650,70 +654,117 @@ private fun TranscriptTabContent(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (detail.transcript.isEmpty()) "Transcribe Meeting" else "Transcript Ready",
-                            style = MaterialTheme.typography.titleSmall
+                            style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center
                         )
+                        if (detail.isProcessing) {
+                            Spacer(Modifier.width(10.dp))
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
                     }
-                    if (detail.isProcessing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = detail.liveStatusMessage
-                        ?: if (detail.transcript.isEmpty()) {
-                            "Convert this recording into a timestamped transcript and automatically separate different speakers."
-                        } else {
-                            "${detail.speakers.size} speaker${if (detail.speakers.size == 1) "" else "s"} detected across ${detail.transcript.size} turns."
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (detail.isProcessing && detail.isLocalProcessing) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Running locally on device — phone may slow down briefly.",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = detail.liveStatusMessage
+                            ?: if (detail.transcript.isEmpty()) {
+                                "Convert this recording into a timestamped transcript and automatically separate different speakers."
+                            } else {
+                                "${detail.speakers.size} speaker${if (detail.speakers.size == 1) "" else "s"} detected across ${detail.transcript.size} turns."
+                            },
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("transcript_local_slowdown_notice")
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                }
 
-                if (!meeting.errorMessage.isNullOrBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    InlineStatusBanner(message = meeting.errorMessage, isError = true, onDismiss = {})
-                }
-
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (detail.isProcessing) {
-                        OutlinedButton(onClick = onCancelProcess, modifier = Modifier.height(46.dp)) {
-                            Text("Cancel")
-                        }
-                    } else {
-                        Button(
-                            onClick = onProcess,
+                    if (detail.isProcessing && detail.isLocalProcessing) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Running locally on device — phone may slow down briefly.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier
-                                .height(46.dp)
-                                .testTag("process_meeting_button")
-                        ) {
-                            Text(if (detail.transcript.isEmpty()) "Transcribe & Separate Speakers" else "Re-Transcribe")
-                        }
+                                .fillMaxWidth()
+                                .testTag("transcript_local_slowdown_notice")
+                        )
                     }
 
-                    if (detail.transcript.isNotEmpty() && !detail.isProcessing) {
-                        OutlinedButton(
-                            onClick = onSwitchToSummary,
-                            modifier = Modifier
-                                .height(46.dp)
-                                .testTag("go_to_summary_tab_button")
-                        ) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (detail.summary == null) "Summarize Call" else "View Summary")
+                    if (!meeting.errorMessage.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        InlineStatusBanner(message = meeting.errorMessage, isError = true, onDismiss = {})
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    when {
+                        detail.isProcessing -> {
+                            OutlinedButton(
+                                onClick = onCancelProcess,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .widthIn(min = 140.dp)
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+
+                        detail.transcript.isEmpty() -> {
+                            Button(
+                                onClick = onProcess,
+                                contentPadding = PaddingValues(horizontal = 22.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("process_meeting_button")
+                            ) {
+                                Text(
+                                    text = "Transcribe & Separate Speakers",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onProcess,
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("process_meeting_button")
+                                ) {
+                                    Text(
+                                        text = "Re-Transcribe",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                Button(
+                                    onClick = onSwitchToSummary,
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("go_to_summary_tab_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (detail.summary == null) "Summarize Call" else "View Summary",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1372,8 +1423,8 @@ private fun SummaryTabContent(
                                 ) {
                                     EditorialBadge(
                                         label = summary.templateTitle.uppercase(),
-                                        contentColor = RecruitTapeTokens.colors.addedInk,
-                                        containerColor = RecruitTapeTokens.colors.addedContainer,
+                                        contentColor = RecruitTapeTokens.colors.studioAccent,
+                                        containerColor = RecruitTapeTokens.colors.studioAccentContainer,
                                         mono = true
                                     )
                                     EditorialBadge(
@@ -1502,9 +1553,9 @@ private fun CompactModelFitBadge(
 ) {
     val colors = RecruitTapeTokens.colors
     val isOptimal = recommendation.tier == ModelFitTier.OPTIMAL
-    val tint = if (isOptimal) colors.addedInk else colors.modifiedInk
+    val tint = if (isOptimal) colors.studioAccent else colors.modifiedInk
     val container = if (isOptimal) {
-        colors.addedContainer.copy(alpha = 0.65f)
+        colors.studioAccentContainer.copy(alpha = 0.72f)
     } else {
         colors.modifiedContainer.copy(alpha = 0.80f)
     }

@@ -378,7 +378,9 @@ class RecordingForegroundService : Service() {
             File(recordingsDir, "meeting_${stamp}_archival.wav")
         }
 
-        val vad = EnergyZcrVad(baseThresholdDb = vadThresholdDb)
+        // Use sensitive room/laptop speech threshold so softer laptop speakers are never treated as silence
+        val effectiveVadDb = minOf(vadThresholdDb, -42f)
+        val vad = EnergyZcrVad(baseThresholdDb = effectiveVadDb)
         activeVad = vad
 
         val pcm16kWriter = WavFileWriter(pcm16kFile, sampleRateHz = 16000, channels = 1)
@@ -401,9 +403,9 @@ class RecordingForegroundService : Service() {
             archiveFile
         }
 
-        // Launch Live Transcript worker with conflated partial stream (word-by-word) + priority final commits
+        // Launch Live Transcript worker with conflated partial stream (word-by-word) + generous final commit queue
         val livePartialChannel = Channel<LiveChunk>(capacity = Channel.CONFLATED)
-        val liveFinalChannel = Channel<LiveChunk>(capacity = 4)
+        val liveFinalChannel = Channel<LiveChunk>(capacity = 16)
         val liveWorkerJob = serviceScope.launch(Dispatchers.IO) {
             runLiveTranscriptWorker(livePartialChannel, liveFinalChannel)
         }
@@ -575,21 +577,27 @@ class RecordingForegroundService : Service() {
                         }
                     }
 
-                    val reachedNaturalPause = speechInChunkMs >= 360L && trailingSilenceMs >= 480L
-                    val reachedMaxChunk = speechInChunkMs >= 4_500L
-                    if ((reachedNaturalPause || reachedMaxChunk) && liveSpeechBuf.size >= 6_400) {
-                        val pcmCopy = liveSpeechBuf.toShortArrayAndReset()
+                    val reachedNaturalPause = speechInChunkMs >= 320L && trailingSilenceMs >= 440L
+                    val reachedMaxChunk = speechInChunkMs >= 5_500L
+                    if ((reachedNaturalPause || reachedMaxChunk) && liveSpeechBuf.size >= 5_600) {
+                        // On mid-sentence max-chunk cut, retain 220ms overlap so words are never chopped in half
+                        val pcmCopy = if (reachedMaxChunk && !reachedNaturalPause) {
+                            liveSpeechBuf.toShortArrayKeepingTail(tailSamples = 3_520)
+                        } else {
+                            liveSpeechBuf.toShortArrayAndReset()
+                        }
                         val ts = chunkStartMs
-                        speechInChunkMs = 0L
+                        chunkStartMs = (elapsedMs - 220L).coerceAtLeast(0L)
+                        speechInChunkMs = if (reachedMaxChunk && !reachedNaturalPause) 220L else 0L
                         trailingSilenceMs = 0L
                         lastPartialSentElapsedMs = elapsedMs
                         liveFinalChannel.trySend(
                             LiveChunk(timestampMs = ts, pcm16kSamples = pcmCopy, isFinal = true)
                         )
-                    } else if (liveSpeechBuf.size >= 4_800 &&
-                        speechInChunkMs >= 220L &&
-                        trailingSilenceMs < 420L &&
-                        elapsedMs - lastPartialSentElapsedMs >= 320L
+                    } else if (liveSpeechBuf.size >= 4_000 &&
+                        speechInChunkMs >= 200L &&
+                        trailingSilenceMs < 400L &&
+                        elapsedMs - lastPartialSentElapsedMs >= 300L
                     ) {
                         lastPartialSentElapsedMs = elapsedMs
                         livePartialChannel.trySend(
@@ -599,7 +607,7 @@ class RecordingForegroundService : Service() {
                                 isFinal = false
                             )
                         )
-                    } else if (liveSpeechBuf.size > 0 && trailingSilenceMs >= 950L && speechInChunkMs < 360L) {
+                    } else if (liveSpeechBuf.size > 0 && trailingSilenceMs >= 1_050L && speechInChunkMs < 320L) {
                         // Drop brief ambient clicks/coughs
                         liveSpeechBuf.reset()
                         speechInChunkMs = 0L
@@ -995,8 +1003,8 @@ class RecordingForegroundService : Service() {
     }
 
     /**
-     * Gentle real-time Automatic Gain Control (AGC) envelope follower that lifts softer far-end
-     * speakerphone voices (up to ~2.4x) while smoothly ducking loud near-end speech to avoid clipping.
+     * Gentle real-time Automatic Gain Control (AGC) envelope follower that lifts softer laptop /
+     * speakerphone voices (up to ~3.6x / +11 dB) while smoothly ducking loud near-end speech to avoid clipping.
      */
     private fun applyGentleVoiceLeveler(
         input: ShortArray,
@@ -1011,10 +1019,10 @@ class RecordingForegroundService : Service() {
         }
         val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
         val targetGain = when {
-            rms < 0.008f -> 1.0f // Leave near-silence noise floor untouched
-            else -> (0.14f / rms).coerceIn(0.85f, 2.4f)
+            rms < 0.0022f -> 1.0f // Leave near-silence room noise floor untouched
+            else -> (0.16f / rms).coerceIn(0.85f, 3.6f)
         }
-        val alpha = if (targetGain < prevGain) 0.35f else 0.08f // Fast attack, gentle release
+        val alpha = if (targetGain < prevGain) 0.38f else 0.12f // Fast attack, smooth release
         val gain = prevGain + (targetGain - prevGain) * alpha
 
         for (i in 0 until count) {
@@ -1080,13 +1088,13 @@ class RecordingForegroundService : Service() {
     )
 
     /**
-     * Intentionally prefers UNPROCESSED / MIC and NEVER attaches AcousticEchoCanceler
-     * so remote voices over phone speakerphone or laptop speakers are captured intact.
+     * Prefers calibrated MIC (full hardware mic gain, zero VoIP echo-cancellation) with UNPROCESSED
+     * as fallback, so laptop speakers and remote speakerphone voices are captured loudly and intact.
      */
     private fun createOptimalAudioRecord(): AudioRecordSetup? {
         val sources = listOf(
-            MediaRecorder.AudioSource.UNPROCESSED to "Speakerphone / Room (AEC Off)",
-            MediaRecorder.AudioSource.MIC to "Microphone (AEC Off)"
+            MediaRecorder.AudioSource.MIC to "Room & Laptop Mic (AEC Off)",
+            MediaRecorder.AudioSource.UNPROCESSED to "Speakerphone / Room (Raw)"
         )
         val rates = listOf(48000, 44100, 16000)
 
@@ -1328,6 +1336,18 @@ class RecordingForegroundService : Service() {
         fun toShortArrayAndReset(): ShortArray {
             val out = buf.copyOf(size)
             size = 0
+            return out
+        }
+
+        fun toShortArrayKeepingTail(tailSamples: Int): ShortArray {
+            val out = buf.copyOf(size)
+            val keep = minOf(tailSamples, size)
+            if (keep > 0) {
+                System.arraycopy(buf, size - keep, buf, 0, keep)
+                size = keep
+            } else {
+                size = 0
+            }
             return out
         }
 

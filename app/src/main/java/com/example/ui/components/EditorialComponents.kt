@@ -542,8 +542,8 @@ fun InlineStatusBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (isError) RecruitTapeTokens.colors.removedContainer else RecruitTapeTokens.colors.addedContainer
-    val fg = if (isError) RecruitTapeTokens.colors.removedInk else RecruitTapeTokens.colors.addedInk
+    val bg = if (isError) RecruitTapeTokens.colors.removedContainer else RecruitTapeTokens.colors.studioAccentContainer
+    val fg = if (isError) RecruitTapeTokens.colors.removedInk else RecruitTapeTokens.colors.studioAccent
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,

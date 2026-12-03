@@ -297,11 +297,11 @@ data class VadWindow(
  * Preserves all timestamps without deleting silence from original audio.
  */
 class EnergyZcrVad(
-    private var baseThresholdDb: Float = -35f,
-    private val hangoverMs: Long = 650L,
-    private val minSegmentMs: Long = 350L
+    private var baseThresholdDb: Float = -44f,
+    private val hangoverMs: Long = 750L,
+    private val minSegmentMs: Long = 300L
 ) {
-    private var adaptiveNoiseFloorDb: Float = -58f
+    private var adaptiveNoiseFloorDb: Float = -60f
     private var inSpeech = false
     private var segmentStartMs = 0L
     private var lastSpeechMs = 0L
@@ -355,18 +355,18 @@ class EnergyZcrVad(
         val rmsDb = if (rms > 1.0) (20.0 * log10(rms / 32768.0)).toFloat() else -90f
         val zcr = zeroCrossings.toFloat() / count.toFloat()
 
-        // Smoothly adapt ambient noise floor when below threshold
+        // Smoothly adapt ambient noise floor when below threshold, capped so laptop audio is never gated out
         if (!inSpeech && rmsDb < baseThresholdDb) {
-            adaptiveNoiseFloorDb = adaptiveNoiseFloorDb * 0.96f + rmsDb * 0.04f
+            adaptiveNoiseFloorDb = (adaptiveNoiseFloorDb * 0.96f + rmsDb * 0.04f).coerceAtMost(-45f)
         }
-        val effectiveThreshold = max(baseThresholdDb, adaptiveNoiseFloorDb + 8f)
-        // Human speech typically stays within moderate ZCR bands compared to pure static hiss
-        val speechNow = rmsDb > effectiveThreshold && zcr < 0.42f
+        val effectiveThreshold = max(baseThresholdDb, min(-38f, adaptiveNoiseFloorDb + 6.5f))
+        // Human speech (including laptop speaker playback) stays below pure white-noise hiss ZCR
+        val speechNow = rmsDb > effectiveThreshold && zcr < 0.45f
 
         if (speechNow) {
             if (!inSpeech) {
                 inSpeech = true
-                segmentStartMs = (currentTimeMs - 180L).coerceAtLeast(0L)
+                segmentStartMs = (currentTimeMs - 240L).coerceAtLeast(0L)
                 dbAccum = 0.0
                 frameCount = 0
                 currentSegmentBookmarked = false
@@ -376,7 +376,7 @@ class EnergyZcrVad(
             frameCount++
         } else if (inSpeech) {
             if (currentTimeMs - lastSpeechMs >= hangoverMs) {
-                flushActiveSegment(lastSpeechMs + 220L)
+                flushActiveSegment(lastSpeechMs + 280L)
             }
         }
 

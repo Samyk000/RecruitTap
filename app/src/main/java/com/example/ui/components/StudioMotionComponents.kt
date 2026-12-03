@@ -1183,7 +1183,7 @@ fun MorphingDownloadButton(
 
     val containerColor by animateColorAsState(
         targetValue = when {
-            isReady && isActiveSelected -> colors.addedContainer
+            isReady && isActiveSelected -> colors.studioAccentContainer
             isReady -> colors.studioAccent
             isDownloading || isPaused || isVerifying -> MaterialTheme.colorScheme.surfaceVariant
             isFailed -> colors.removedContainer
@@ -1195,7 +1195,7 @@ fun MorphingDownloadButton(
 
     val borderColor by animateColorAsState(
         targetValue = when {
-            isReady && isActiveSelected -> colors.addedInk.copy(alpha = 0.55f)
+            isReady && isActiveSelected -> colors.studioAccent.copy(alpha = 0.58f)
             isDownloading -> colors.studioAccent.copy(alpha = 0.72f)
             isPaused -> colors.modifiedInk.copy(alpha = 0.55f)
             isFailed -> colors.removedInk.copy(alpha = 0.55f)
@@ -1387,14 +1387,14 @@ fun MorphingDownloadButton(
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = colors.addedInk,
+                                tint = colors.studioAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Active Engine",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.addedInk
+                                color = colors.studioAccent
                             )
                         }
                     }
@@ -1429,17 +1429,17 @@ fun MorphingCopyButton(
     }
 
     val bg by animateColorAsState(
-        targetValue = if (copied) colors.addedContainer else MaterialTheme.colorScheme.surfaceVariant,
+        targetValue = if (copied) colors.studioAccentContainer else MaterialTheme.colorScheme.surfaceVariant,
         animationSpec = tween(if (smooth) 200 else 0),
         label = "copyBg"
     )
     val fg by animateColorAsState(
-        targetValue = if (copied) colors.addedInk else MaterialTheme.colorScheme.onBackground,
+        targetValue = if (copied) colors.studioAccent else MaterialTheme.colorScheme.onBackground,
         animationSpec = tween(if (smooth) 200 else 0),
         label = "copyFg"
     )
     val border by animateColorAsState(
-        targetValue = if (copied) colors.addedInk.copy(alpha = 0.55f) else colors.hairlineStrong,
+        targetValue = if (copied) colors.studioAccent.copy(alpha = 0.55f) else colors.hairlineStrong,
         animationSpec = tween(if (smooth) 200 else 0),
         label = "copyBorder"
     )

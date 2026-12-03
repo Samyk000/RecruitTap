@@ -91,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -601,12 +602,12 @@ private fun ActiveSetupTab(
                         EditorialBadge(
                             label = if (hw.supportsArm64Native) "NATIVE READY · ${hw.primaryAbi.uppercase()}" else "${hw.primaryAbi.uppercase()} · USE CLOUD",
                             contentColor = if (hw.supportsArm64Native) {
-                                RecruitTapeTokens.colors.addedInk
+                                RecruitTapeTokens.colors.studioAccent
                             } else {
                                 RecruitTapeTokens.colors.modifiedInk
                             },
                             containerColor = if (hw.supportsArm64Native) {
-                                RecruitTapeTokens.colors.addedContainer
+                                RecruitTapeTokens.colors.studioAccentContainer
                             } else {
                                 RecruitTapeTokens.colors.modifiedContainer
                             },
@@ -679,8 +680,8 @@ private fun EngineSelectionCard(
             }
             EditorialBadge(
                 label = activeBadge,
-                contentColor = if (isConfigured) RecruitTapeTokens.colors.addedInk else RecruitTapeTokens.colors.modifiedInk,
-                containerColor = if (isConfigured) RecruitTapeTokens.colors.addedContainer else RecruitTapeTokens.colors.modifiedContainer,
+                contentColor = if (isConfigured) RecruitTapeTokens.colors.studioAccent else RecruitTapeTokens.colors.modifiedInk,
+                containerColor = if (isConfigured) RecruitTapeTokens.colors.studioAccentContainer else RecruitTapeTokens.colors.modifiedContainer,
                 mono = true
             )
         }
@@ -768,14 +769,14 @@ private fun EngineSelectionCard(
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = if (isSelected) {
-                                RecruitTapeTokens.colors.addedContainer
+                                RecruitTapeTokens.colors.studioAccentContainer
                             } else {
                                 MaterialTheme.colorScheme.background
                             },
                             border = BorderStroke(
                                 width = if (isSelected) 1.2.dp else 1.dp,
                                 color = if (isSelected) {
-                                    RecruitTapeTokens.colors.addedInk.copy(alpha = 0.5f)
+                                    RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f)
                                 } else {
                                     RecruitTapeTokens.colors.hairline
                                 }
@@ -804,7 +805,7 @@ private fun EngineSelectionCard(
                                         },
                                         contentDescription = if (isSelected) "Selected" else "Not selected",
                                         tint = if (isSelected) {
-                                            RecruitTapeTokens.colors.addedInk
+                                            RecruitTapeTokens.colors.studioAccent
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
@@ -829,7 +830,7 @@ private fun EngineSelectionCard(
                                 if (isSelected) {
                                     EditorialBadge(
                                         label = "ACTIVE",
-                                        contentColor = RecruitTapeTokens.colors.addedInk,
+                                        contentColor = RecruitTapeTokens.colors.studioAccent,
                                         containerColor = MaterialTheme.colorScheme.surface,
                                         mono = true
                                     )
@@ -1192,7 +1193,7 @@ private fun ModelCatalogCard(
 
     EditorialCard(
         borderColor = if (isActiveSelected && isReady) {
-            RecruitTapeTokens.colors.addedInk.copy(alpha = 0.65f)
+            RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.65f)
         } else {
             RecruitTapeTokens.colors.hairline
         }
@@ -1268,8 +1269,8 @@ private fun ModelCatalogCard(
             if (isActiveSelected && isReady) {
                 EditorialBadge(
                     label = "ACTIVE ENGINE",
-                    contentColor = RecruitTapeTokens.colors.addedInk,
-                    containerColor = RecruitTapeTokens.colors.addedContainer,
+                    contentColor = RecruitTapeTokens.colors.studioAccent,
+                    containerColor = RecruitTapeTokens.colors.studioAccentContainer,
                     mono = true
                 )
             } else if (isReady) {
@@ -1284,8 +1285,8 @@ private fun ModelCatalogCard(
             if (model.checksumVerified) {
                 EditorialBadge(
                     label = "VERIFIED",
-                    contentColor = RecruitTapeTokens.colors.addedInk,
-                    containerColor = RecruitTapeTokens.colors.addedContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     mono = true
                 )
             }
@@ -1453,7 +1454,11 @@ private fun AppearanceTab(
                                 val isSelected = settings.accentColor == accent
                                 val swatchColor = previewAccentSwatchColor(accent, uiPrefs.isDarkTheme)
                                 val borderColor by animateColorAsState(
-                                    targetValue = if (isSelected) swatchColor else RecruitTapeTokens.colors.hairline,
+                                    targetValue = if (isSelected) {
+                                        RecruitTapeTokens.colors.studioAccent
+                                    } else {
+                                        RecruitTapeTokens.colors.hairline
+                                    },
                                     animationSpec = tween(if (uiPrefs.smoothAnimations) 200 else 0),
                                     label = "accentSwatchBorder"
                                 )
@@ -1490,20 +1495,32 @@ private fun AppearanceTab(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(CircleShape)
-                                                .background(swatchColor),
-                                            contentAlignment = Alignment.Center
+                                        Surface(
+                                            modifier = Modifier.size(26.dp),
+                                            shape = CircleShape,
+                                            color = swatchColor,
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (accent == AppAccentColor.TEAL_CYAN) {
+                                                    RecruitTapeTokens.colors.hairlineStrong
+                                                } else {
+                                                    swatchColor.copy(alpha = 0.25f)
+                                                }
+                                            )
                                         ) {
-                                            if (isSelected) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = "Selected",
-                                                    tint = RecruitTapeTokens.colors.onStudioAccent,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
+                                            Box(contentAlignment = Alignment.Center) {
+                                                if (isSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = if (accent == AppAccentColor.TEAL_CYAN) {
+                                                            Color(0xFF1A1815)
+                                                        } else {
+                                                            RecruitTapeTokens.colors.onStudioAccent
+                                                        },
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         Spacer(Modifier.height(6.dp))
@@ -1512,7 +1529,11 @@ private fun AppearanceTab(
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                                             ),
-                                            color = if (isSelected) swatchColor else MaterialTheme.colorScheme.onBackground,
+                                            color = if (isSelected) {
+                                                RecruitTapeTokens.colors.studioAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onBackground
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

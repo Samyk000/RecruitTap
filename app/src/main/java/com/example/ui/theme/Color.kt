@@ -78,13 +78,14 @@ val RoyalVioletLightContainer = Color(0xFFF2ECFE)
 val VioletAuroraB = Color(0xFFC084FC)
 val VioletAuroraC = Color(0xFF60A5FA)
 
-// 6. Teal (Deep precision teal)
-val TealCyanDark = Color(0xFF2DD4BF)
-val TealCyanDarkContainer = Color(0xFF0E2D2C)
-val TealCyanLight = Color(0xFF0C857B)
-val TealCyanLightContainer = Color(0xFFE6F8F6)
-val TealAuroraB = Color(0xFF38BDF8)
-val TealAuroraC = Color(0xFF34D399)
+// 6. Off White (Soothing warm alabaster & oat linen)
+val TealCyanDark = Color(0xFFEDE8DF)
+val TealCyanDarkContainer = Color(0xFF262420)
+val TealCyanLight = Color(0xFF6B645A)
+val TealCyanLightContainer = Color(0xFFF3EFE6)
+val TealAuroraB = Color(0xFFD6CEC0)
+val TealAuroraC = Color(0xFFF5F1E9)
+val OffWhiteSwatchLight = Color(0xFFEBE5D8)
 
 // Legacy aliases preserved for internal compatibility
 val StudioVermilion = CrimsonGlowLight

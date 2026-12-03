@@ -207,11 +207,11 @@ fun TemplateManagerSheet(
                     val isSelected = tpl.id == activeTemplateId
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = if (isSelected) RecruitTapeTokens.colors.addedContainer else MaterialTheme.colorScheme.surface,
+                        color = if (isSelected) RecruitTapeTokens.colors.studioAccentContainer else MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             width = if (isSelected) 1.4.dp else 1.dp,
                             color = if (isSelected) {
-                                RecruitTapeTokens.colors.addedInk.copy(alpha = 0.5f)
+                                RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f)
                             } else {
                                 RecruitTapeTokens.colors.hairline
                             }
@@ -253,7 +253,7 @@ fun TemplateManagerSheet(
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Selected template",
-                                        tint = RecruitTapeTokens.colors.addedInk,
+                                        tint = RecruitTapeTokens.colors.studioAccent,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }

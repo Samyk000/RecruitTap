@@ -86,8 +86,8 @@ private fun rememberHairlineIsoPalette(): HairlineIsoPalette {
                 gridDot = colors.hairlineStrong.copy(alpha = 0.65f),
                 accent = colors.studioAccent,
                 accentSoft = colors.studioAccentContainer,
-                verifyInk = colors.addedInk,
-                verifySoft = colors.addedContainer
+                verifyInk = colors.studioAccent,
+                verifySoft = colors.studioAccentContainer
             )
         } else {
             HairlineIsoPalette(
@@ -100,8 +100,8 @@ private fun rememberHairlineIsoPalette(): HairlineIsoPalette {
                 gridDot = colors.hairlineStrong.copy(alpha = 0.72f),
                 accent = colors.studioAccent,
                 accentSoft = colors.studioAccentContainer,
-                verifyInk = colors.addedInk,
-                verifySoft = colors.addedContainer
+                verifyInk = colors.studioAccent,
+                verifySoft = colors.studioAccentContainer
             )
         }
     }
@@ -475,14 +475,14 @@ fun CapturePrismIsoFigure(
             .fillMaxSize()
             .then(parallax.pointerModifier)
     ) {
-        val unit = (size.minDimension / 8.8f).coerceAtLeast(10f)
-        val ambientTiltX = if (smooth) sin(t * 0.75f) * 0.14f else 0f
-        val ambientTiltY = if (smooth) cos(t * 0.58f) * 0.10f else 0f
+        val unit = (size.minDimension / 8.2f).coerceAtLeast(10f)
+        val ambientTiltX = if (smooth) sin(t * 0.95f) * 0.24f else 0f
+        val ambientTiltY = if (smooth) cos(t * 0.75f) * 0.16f else 0f
         val cam = IsoCamera(
             origin = Offset(size.width * 0.50f, size.height * 0.54f),
             unit = unit,
-            tiltX = parallax.smoothX * 0.72f + ambientTiltX,
-            tiltY = parallax.smoothY * 0.52f + ambientTiltY
+            tiltX = parallax.smoothX * 0.78f + ambientTiltX,
+            tiltY = parallax.smoothY * 0.56f + ambientTiltY
         )
         val strokePx = 1.25.dp.toPx()
 
@@ -509,21 +509,23 @@ fun CapturePrismIsoFigure(
             strokeWidthPx = strokePx * 0.9f
         )
 
-        // 3. 6 sculpted isometric acoustic bars riding the rail (react to ambient clock + touch X)
+        // 3. 6 sculpted isometric acoustic bars with lively multi-harmonic motion & traveling glow crest
         val barCount = 6
-        val activeBarPos = ((t * 1.15f) % barCount.toFloat())
+        val activeBarPos = ((t * 2.1f) % barCount.toFloat())
         for (i in 0 until barCount) {
             val u = i.toFloat() / (barCount - 1).toFloat()
             val bx = -3.15f + i * 0.39f
             val wave = if (smooth) {
-                0.5f + 0.5f * sin(t * 3.1f - i * 0.75f)
+                val primary = 0.5f + 0.5f * sin(t * 4.2f - i * 0.85f)
+                val harmonic = 0.5f + 0.5f * sin(t * 6.8f + i * 1.35f)
+                (primary * 0.68f + harmonic * 0.32f)
             } else {
                 0.35f + 0.45f * sin(i * 1.1f)
             }
-            // Touch proximity boost along the acoustic rail
             val touchBoost = parallax.touchIntensity * (1f - abs((u * 2f - 1f) - parallax.smoothX)).coerceIn(0f, 1f) * 0.55f
-            val barH = (0.35f + wave * 1.15f + touchBoost).coerceIn(0.32f, 1.85f)
-            val isLeadBar = abs(i - activeBarPos) < 0.75f
+            val barH = (0.28f + wave * 1.52f + touchBoost).coerceIn(0.28f, 2.08f)
+            val distFromCrest = abs(i - activeBarPos).coerceAtMost(barCount - abs(i - activeBarPos))
+            val isLeadBar = distFromCrest < 0.9f
             drawIsoSlab(
                 cam = cam,
                 x0 = bx, y0 = -0.35f, z0 = -0.87f,
@@ -532,7 +534,8 @@ fun CapturePrismIsoFigure(
                 leftFill = palette.leftFill,
                 rightFill = palette.rightFill,
                 strokeColor = if (isLeadBar) palette.accent else palette.strokePrimary,
-                strokeWidthPx = if (isLeadBar) strokePx * 1.1f else strokePx * 0.95f,
+                strokeWidthPx = if (isLeadBar) strokePx * 1.18f else strokePx * 0.95f,
+                accentRim = if (isLeadBar) palette.accent else null,
                 roundness = 0.08f
             )
         }
@@ -545,28 +548,37 @@ fun CapturePrismIsoFigure(
         drawLine(palette.strokeMuted, bridgeStart, bridgeMid, strokeWidth = strokePx, cap = StrokeCap.Round)
         drawLine(palette.strokeMuted, bridgeOutStart, bridgeOutEnd, strokeWidth = strokePx, cap = StrokeCap.Round)
 
-        // Subtle traveling signal spark along the bridge
-        val pulseU = if (smooth) (t * 0.65f) % 1f else 0.5f
-        val sparkPos = Offset(
-            bridgeStart.x + (bridgeMid.x - bridgeStart.x) * pulseU,
-            bridgeStart.y + (bridgeMid.y - bridgeStart.y) * pulseU
-        )
-        drawCircle(palette.accent, radius = 2.4.dp.toPx(), center = sparkPos)
+        // Traveling luminous signal sparks flowing across BOTH input and output bridges
+        for (pIdx in 0 until 2) {
+            val uIn = if (smooth) ((t * 1.05f) + pIdx * 0.5f) % 1f else 0.45f
+            val inPos = Offset(
+                bridgeStart.x + (bridgeMid.x - bridgeStart.x) * uIn,
+                bridgeStart.y + (bridgeMid.y - bridgeStart.y) * uIn
+            )
+            drawCircle(palette.accent.copy(alpha = 0.24f), radius = 5.5.dp.toPx(), center = inPos)
+            drawCircle(palette.accent, radius = 2.4.dp.toPx(), center = inPos)
 
-        // 5. Central floating Acoustic Prism (two stacked precision rounded slabs)
-        val prismFloat = if (smooth) sin(t * 1.6f) * 0.11f else 0f
-        // Lower prism base shadow ring on floor
+            val uOut = if (smooth) ((t * 1.05f) + 0.25f + pIdx * 0.5f) % 1f else 0.6f
+            val outPos = Offset(
+                bridgeOutStart.x + (bridgeOutEnd.x - bridgeOutStart.x) * uOut,
+                bridgeOutStart.y + (bridgeOutEnd.y - bridgeOutStart.y) * uOut
+            )
+            drawCircle(palette.accent.copy(alpha = 0.24f), radius = 5.5.dp.toPx(), center = outPos)
+            drawCircle(palette.accent, radius = 2.4.dp.toPx(), center = outPos)
+        }
+
+        // 5. Central floating Acoustic Prism (two stacked precision rounded slabs with levitation & radar pulse)
+        val prismFloat = if (smooth) sin(t * 2.15f) * 0.22f else 0f
         drawIsoOpenFrame(
             cam = cam,
             x0 = -0.35f, y0 = -0.82f, z = -1.18f,
             dx = 1.45f, dy = 1.65f,
-            strokeColor = palette.strokeMuted.copy(alpha = 0.45f),
+            strokeColor = palette.strokeMuted.copy(alpha = 0.48f),
             strokeWidthPx = strokePx * 0.85f
         )
-        // Lower prism chassis
         drawIsoSlab(
             cam = cam,
-            x0 = -0.35f, y0 = -0.82f, z0 = -0.58f + prismFloat * 0.5f,
+            x0 = -0.35f, y0 = -0.82f, z0 = -0.58f + prismFloat * 0.55f,
             dx = 1.45f, dy = 1.65f, dz = 0.44f,
             topFill = palette.topFill,
             leftFill = palette.leftFill,
@@ -574,8 +586,8 @@ fun CapturePrismIsoFigure(
             strokeColor = palette.strokePrimary,
             strokeWidthPx = strokePx
         )
-        // Upper floating prism crown
-        val crownZ = 0.06f + prismFloat + parallax.touchIntensity * 0.14f
+        val crownZ = 0.08f + prismFloat + parallax.touchIntensity * 0.16f
+        val rimPulse = if (smooth) 0.55f + 0.45f * sin(t * 3.0f) else 0.75f
         drawIsoSlab(
             cam = cam,
             x0 = -0.22f, y0 = -0.68f, z0 = crownZ,
@@ -585,17 +597,24 @@ fun CapturePrismIsoFigure(
             rightFill = palette.rightFill,
             strokeColor = palette.strokePrimary,
             strokeWidthPx = strokePx * 1.05f,
-            accentRim = palette.accent.copy(alpha = 0.65f)
+            accentRim = palette.accent.copy(alpha = rimPulse)
         )
-        // Single restrained signal dot centered on the prism crown
+        // Expanding concentric signal pulse on the prism crown
         val crownDot = cam.project(0.37f, 0.01f, crownZ + 0.35f)
-        drawCircle(palette.accent.copy(alpha = 0.22f), radius = 6.5.dp.toPx(), center = crownDot)
-        drawCircle(palette.accent, radius = 2.7.dp.toPx(), center = crownDot)
+        val ringCycle = if (smooth) (t * 0.9f) % 1f else 0.4f
+        drawCircle(
+            color = palette.accent.copy(alpha = (1f - ringCycle) * 0.42f),
+            radius = (4.dp.toPx() + ringCycle * 11.dp.toPx()),
+            center = crownDot,
+            style = Stroke(width = 1.2.dp.toPx())
+        )
+        drawCircle(palette.accent.copy(alpha = 0.24f), radius = 6.5.dp.toPx(), center = crownDot)
+        drawCircle(palette.accent, radius = 2.8.dp.toPx(), center = crownDot)
 
-        // 6. Right wing: 3 layered floating Smart Note Sheets (drawn bottom-to-top for clean occlusion)
+        // 6. Right wing: 3 layered floating Smart Note Sheets with live self-writing note lines
         for (sheet in 0 until 3) {
-            val lift = sheet * 0.46f + (if (smooth) sin(t * 1.5f + sheet * 0.7f) * 0.05f else 0f) +
-                parallax.touchIntensity * sheet * 0.08f
+            val lift = sheet * 0.46f + (if (smooth) sin(t * 2.0f + sheet * 0.85f) * 0.11f else 0f) +
+                parallax.touchIntensity * sheet * 0.10f
             val sx0 = 1.55f - sheet * 0.08f
             val sy0 = -0.92f + sheet * 0.10f
             val sz0 = -0.65f + lift
@@ -613,22 +632,34 @@ fun CapturePrismIsoFigure(
                 roundness = 0.09f
             )
 
-            // Crisp isometric hairline note lines drawn directly onto the top sheet face
+            // Animated progressive note lines streaming onto the top sheet face
             if (isTopSheet) {
                 val topZ = sz0 + 0.15f
-                val lineLengths = floatArrayOf(1.22f, 0.96f, 1.12f, 0.74f)
-                lineLengths.forEachIndexed { idx, len ->
+                val lineLengths = floatArrayOf(1.22f, 0.98f, 1.14f, 0.80f)
+                val writeCycle = if (smooth) (t % 4.0f) / 4.0f else 1f
+                lineLengths.forEachIndexed { idx, fullLen ->
+                    val segStart = idx * 0.20f
+                    val segProgress = if (smooth) {
+                        ((writeCycle - segStart) / 0.18f).coerceIn(0.18f, 1f)
+                    } else {
+                        1f
+                    }
+                    val len = fullLen * segProgress
                     val ly = sy0 + 0.38f + idx * 0.36f
                     val pStart = cam.project(sx0 + 0.24f, ly, topZ)
                     val pEnd = cam.project(sx0 + 0.24f + len, ly, topZ)
-                    val isAccentLine = idx == 0
+                    val isWritingNow = smooth && writeCycle >= segStart && writeCycle < (segStart + 0.20f)
+                    val isAccentLine = idx == 0 || isWritingNow
                     drawLine(
                         color = if (isAccentLine) palette.accent else palette.strokeMuted,
                         start = pStart,
                         end = pEnd,
-                        strokeWidth = if (isAccentLine) strokePx * 1.35f else strokePx * 0.95f,
+                        strokeWidth = if (isAccentLine) strokePx * 1.38f else strokePx * 0.95f,
                         cap = StrokeCap.Round
                     )
+                    if (isWritingNow) {
+                        drawCircle(palette.accent, radius = 2.3.dp.toPx(), center = pEnd)
+                    }
                 }
             }
         }
@@ -658,9 +689,9 @@ fun HiringSieveIsoFigure(
             .fillMaxSize()
             .then(parallax.pointerModifier)
     ) {
-        val unit = (size.minDimension / 7.8f).coerceAtLeast(10f)
-        val ambientTiltX = if (smooth) sin(t * 0.65f) * 0.13f else 0f
-        val ambientTiltY = if (smooth) cos(t * 0.52f) * 0.09f else 0f
+        val unit = (size.minDimension / 7.2f).coerceAtLeast(10f)
+        val ambientTiltX = if (smooth) sin(t * 0.85f) * 0.22f else 0f
+        val ambientTiltY = if (smooth) cos(t * 0.68f) * 0.15f else 0f
         val cam = IsoCamera(
             origin = Offset(size.width * 0.50f, size.height * 0.56f),
             unit = unit,
@@ -680,16 +711,9 @@ fun HiringSieveIsoFigure(
             dotRadiusPx = 0.95.dp.toPx()
         )
 
-        // Vertical guide posts connecting base slab through sieve to upper inquiry deck
-        val corners = listOf(
-            -1.45f to -1.15f,
-            1.45f to -1.15f,
-            -1.45f to 1.15f,
-            1.45f to 1.15f
-        )
-        // Draw back guide post first (behind slabs)
-        val backPostTop = cam.project(corners[0].first, corners[0].second, 1.55f)
-        val backPostBot = cam.project(corners[0].first, corners[0].second, -1.45f)
+        // Vertical guide post behind slabs
+        val backPostTop = cam.project(-1.45f, -1.15f, 1.55f)
+        val backPostBot = cam.project(-1.45f, -1.15f, -1.45f)
         drawLine(
             color = palette.strokeMuted.copy(alpha = 0.35f),
             start = backPostBot,
@@ -697,79 +721,112 @@ fun HiringSieveIsoFigure(
             strokeWidth = strokePx * 0.85f
         )
 
-        // 2. Bottom Anchored Verified Hiring Manager Answer Slab (locked emerald accent edge)
-        val verifyPulse = (0.5f + 0.5f * sin(t * 2.4f)) * 0.35f + 0.65f
+        // 2. Bottom Anchored Distilled Decision Slab (pulsing studioAccent rim + impact ripple)
+        val verifyPulse = if (smooth) (0.5f + 0.5f * sin(t * 3.2f)) * 0.40f + 0.60f else 0.85f
         val baseZ = -1.45f
         drawIsoSlab(
             cam = cam,
             x0 = -1.55f, y0 = -1.22f, z0 = baseZ,
             dx = 3.10f, dy = 2.44f, dz = 0.42f,
-            topFill = lerp(palette.elevatedTopFill, palette.verifySoft, 0.45f),
+            topFill = lerp(palette.elevatedTopFill, palette.accentSoft, 0.52f),
             leftFill = palette.leftFill,
             rightFill = palette.rightFill,
             strokeColor = palette.strokePrimary,
             strokeWidthPx = strokePx * 1.05f,
-            accentRim = palette.verifyInk.copy(alpha = 0.78f * verifyPulse),
+            accentRim = palette.accent.copy(alpha = 0.85f * verifyPulse),
             roundness = 0.08f
         )
 
-        // Crisp verified checkmark/answer lines on the anchored slab
+        // Crisp distilled insight lines on the anchored slab
         val slabTopZ = baseZ + 0.43f
+        val lineGrow = (0.35f + 0.65f * cycleProgress.coerceIn(0f, 1f))
         val ansLine1A = cam.project(-1.05f, -0.55f, slabTopZ)
-        val ansLine1B = cam.project(0.85f, -0.55f, slabTopZ)
+        val ansLine1B = cam.project(-1.05f + 1.90f * lineGrow, -0.55f, slabTopZ)
         val ansLine2A = cam.project(-1.05f, 0.05f, slabTopZ)
-        val ansLine2B = cam.project(0.42f, 0.05f, slabTopZ)
-        drawLine(palette.verifyInk, ansLine1A, ansLine1B, strokeWidth = strokePx * 1.4f, cap = StrokeCap.Round)
+        val ansLine2B = cam.project(-1.05f + 1.47f * lineGrow, 0.05f, slabTopZ)
+        drawLine(palette.accent, ansLine1A, ansLine1B, strokeWidth = strokePx * 1.45f, cap = StrokeCap.Round)
         drawLine(palette.strokeMuted, ansLine2A, ansLine2B, strokeWidth = strokePx, cap = StrokeCap.Round)
 
-        // Small isometric Privacy Vault Lock node on right corner of base slab
+        // Privacy Lock pulse node on right corner of base slab
         val vaultDot = cam.project(1.08f, 0.68f, slabTopZ)
-        drawCircle(palette.verifySoft, radius = 6.dp.toPx(), center = vaultDot)
-        drawCircle(palette.verifyInk, radius = 2.6.dp.toPx(), center = vaultDot)
+        val lockRing = if (smooth) (t * 0.8f) % 1f else 0.35f
+        drawCircle(
+            color = palette.accent.copy(alpha = (1f - lockRing) * 0.36f),
+            radius = (4.dp.toPx() + lockRing * 8.dp.toPx()),
+            center = vaultDot,
+            style = Stroke(width = 1.1.dp.toPx())
+        )
+        drawCircle(palette.accentSoft, radius = 5.5.dp.toPx(), center = vaultDot)
+        drawCircle(palette.accent, radius = 2.7.dp.toPx(), center = vaultDot)
 
-        // 3. Central Hairline Sieve Frame (open isometric aperture with calibrated filter ticks)
-        val sieveZ = -0.18f + parallax.touchIntensity * 0.16f + (if (smooth) sin(t * 1.4f) * 0.06f else 0f)
+        // 3. Central Hairline Sieve Frame with sweeping live scan beam
+        val sieveZ = -0.18f + parallax.touchIntensity * 0.16f + (if (smooth) sin(t * 2.1f) * 0.14f else 0f)
         drawIsoOpenFrame(
             cam = cam,
             x0 = -1.62f, y0 = -1.28f, z = sieveZ,
             dx = 3.24f, dy = 2.56f,
-            strokeColor = palette.strokePrimary.copy(alpha = 0.72f),
-            strokeWidthPx = strokePx * 1.05f,
+            strokeColor = palette.strokePrimary.copy(alpha = 0.78f),
+            strokeWidthPx = strokePx * 1.08f,
             cornerTickColor = palette.accent
         )
-        // Fine parallel sieve bars across the open frame
+        // Fine parallel sieve bars + active luminous scan beam sweeping smoothly across the aperture
+        val scanY = if (smooth) sin(t * 2.6f) * 1.05f else 0f
         for (k in -2..2) {
             val sy = k * 0.44f
             val sA = cam.project(-1.42f, sy, sieveZ)
             val sB = cam.project(1.42f, sy, sieveZ)
+            val nearBeam = (1f - abs(sy - scanY) / 0.55f).coerceIn(0f, 1f)
             drawLine(
-                color = palette.strokeMuted.copy(alpha = 0.42f),
+                color = lerp(palette.strokeMuted.copy(alpha = 0.42f), palette.accent, nearBeam * 0.85f),
                 start = sA,
                 end = sB,
-                strokeWidth = strokePx * 0.75f,
+                strokeWidth = strokePx * (0.75f + nearBeam * 0.75f),
                 cap = StrokeCap.Round
             )
         }
+        val beamA = cam.project(-1.52f, scanY, sieveZ)
+        val beamB = cam.project(1.52f, scanY, sieveZ)
+        drawLine(
+            color = palette.accent.copy(alpha = 0.75f),
+            start = beamA,
+            end = beamB,
+            strokeWidth = strokePx * 1.6f,
+            cap = StrokeCap.Round
+        )
 
-        // 4. Descending illuminated signal bead traveling vertically from Question Deck -> Sieve -> Answer Slab
-        val dropZ = 1.25f - (cycleProgress.coerceIn(0f, 1f) * 2.25f)
+        // 4. Descending illuminated signal bead + trailing sparks from Inquiry Deck -> Sieve -> Slab
+        val dropZ = 1.28f - (cycleProgress.coerceIn(0f, 1f) * 2.30f)
         val dropStart = cam.project(0f, 0f, 1.32f)
         val dropEnd = cam.project(0f, 0f, slabTopZ)
         drawLine(
-            color = palette.verifyInk.copy(alpha = 0.32f),
+            color = palette.accent.copy(alpha = 0.34f),
             start = dropStart,
             end = dropEnd,
-            strokeWidth = strokePx * 1.1f,
+            strokeWidth = strokePx * 1.15f,
             cap = StrokeCap.Round
         )
-        val bead = cam.project(0f, 0f, dropZ.coerceIn(slabTopZ, 1.32f))
-        drawCircle(palette.accent.copy(alpha = 0.24f), radius = 7.dp.toPx(), center = bead)
-        drawCircle(palette.accent, radius = 2.8.dp.toPx(), center = bead)
+        val clampedDropZ = dropZ.coerceIn(slabTopZ, 1.32f)
+        val trailZ = (clampedDropZ + 0.34f).coerceIn(slabTopZ, 1.32f)
+        drawCircle(palette.accent.copy(alpha = 0.35f), radius = 2.0.dp.toPx(), center = cam.project(0f, 0f, trailZ))
+        val bead = cam.project(0f, 0f, clampedDropZ)
+        drawCircle(palette.accent.copy(alpha = 0.28f), radius = 7.5.dp.toPx(), center = bead)
+        drawCircle(palette.accent, radius = 3.0.dp.toPx(), center = bead)
 
-        // 5. Upper Floating Inquiry Deck (2 tiered monochrome Team Question planes)
+        // Expanding landing ripple when signal bead hits the bottom slab
+        if (cycleProgress > 0.78f) {
+            val rippleP = ((cycleProgress - 0.78f) / 0.22f).coerceIn(0f, 1f)
+            drawCircle(
+                color = palette.accent.copy(alpha = (1f - rippleP) * 0.55f),
+                radius = 4.dp.toPx() + rippleP * 14.dp.toPx(),
+                center = dropEnd,
+                style = Stroke(width = 1.3.dp.toPx())
+            )
+        }
+
+        // 5. Upper Floating Inquiry Deck (2 tiered monochrome conversation planes with visible breathing)
         for (layer in 0 until 2) {
             val zFloat = 0.68f + layer * 0.56f +
-                (if (smooth) sin(t * 1.55f + layer * 0.9f) * 0.07f else 0f) +
+                (if (smooth) sin(t * 2.1f + layer * 1.05f) * 0.16f else 0f) +
                 parallax.touchIntensity * (0.18f + layer * 0.14f)
             val inset = layer * 0.12f
             val isTop = layer == 1
@@ -788,14 +845,13 @@ fun HiringSieveIsoFigure(
 
             if (isTop) {
                 val topZ = zFloat + 0.16f
-                // Question marker pill + two crisp isometric lines
                 val qDot = cam.project(-0.82f, -0.35f, topZ)
-                drawCircle(palette.accent, radius = 2.4.dp.toPx(), center = qDot)
+                drawCircle(palette.accent, radius = 2.6.dp.toPx(), center = qDot)
                 val q1A = cam.project(-0.52f, -0.35f, topZ)
                 val q1B = cam.project(0.84f, -0.35f, topZ)
                 val q2A = cam.project(-0.82f, 0.18f, topZ)
                 val q2B = cam.project(0.45f, 0.18f, topZ)
-                drawLine(palette.strokePrimary, q1A, q1B, strokeWidth = strokePx * 1.1f, cap = StrokeCap.Round)
+                drawLine(palette.strokePrimary, q1A, q1B, strokeWidth = strokePx * 1.15f, cap = StrokeCap.Round)
                 drawLine(palette.strokeMuted, q2A, q2B, strokeWidth = strokePx * 0.95f, cap = StrokeCap.Round)
             }
         }

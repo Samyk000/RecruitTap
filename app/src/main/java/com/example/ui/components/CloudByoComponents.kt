@@ -497,17 +497,17 @@ fun OpenRouterModelBrowserPanel(
                                     }
                                 },
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (freeOnlyActive) colors.addedContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (freeOnlyActive) colors.studioAccentContainer else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (freeOnlyActive) colors.addedInk.copy(alpha = 0.5f) else colors.hairline
+                                    if (freeOnlyActive) colors.studioAccent.copy(alpha = 0.55f) else colors.hairline
                                 ),
                                 modifier = Modifier.testTag("openrouter_filter_free_chip")
                             ) {
                                 Text(
                                     text = if (freeOnlyActive) "✓ Free only" else "Free models",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (freeOnlyActive) colors.addedInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (freeOnlyActive) colors.studioAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -593,8 +593,8 @@ fun OpenRouterModelBrowserPanel(
                                             if (option.isFree) {
                                                 EditorialBadge(
                                                     label = "FREE",
-                                                    contentColor = colors.addedInk,
-                                                    containerColor = colors.addedContainer,
+                                                    contentColor = colors.studioAccent,
+                                                    containerColor = colors.studioAccentContainer,
                                                     mono = true
                                                 )
                                             }

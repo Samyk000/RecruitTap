@@ -44,7 +44,7 @@ enum class AppAccentColor(val label: String) {
     LIME_GREEN("Emerald"),
     SUBTLE_ORANGE("Amber"),
     ROYAL_VIOLET("Violet"),
-    TEAL_CYAN("Teal")
+    TEAL_CYAN("Off White")
 }
 
 enum class ReadingTextScale(val label: String, val scaleFactor: Float) {

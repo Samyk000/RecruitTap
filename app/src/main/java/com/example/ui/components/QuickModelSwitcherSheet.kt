@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Tune
@@ -55,9 +54,9 @@ import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
 
 /**
- * Compact Quick AI Engine Switcher Sheet launched from the Record Screen top-right header icon.
- * Lets users instantly switch between downloaded Local On-Device models and configured Cloud BYO
- * for both Voice (STT) and Summary (LLM) without leaving the Record tab.
+ * Compact Quick Local Model Switcher Sheet launched from the Record Screen top-right header icon.
+ * Displays ONLY downloaded on-device models (Voice STT & Summary LLM); cloud model configuration
+ * lives exclusively in Settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,9 +64,7 @@ fun QuickModelSwitcherSheet(
     settings: AppSettings,
     allModels: List<LocalModelEntity>,
     onSelectLocalVoice: (LocalModelEntity) -> Unit,
-    onSelectCloudVoice: () -> Unit,
     onSelectLocalLlm: (LocalModelEntity) -> Unit,
-    onSelectCloudLlm: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -103,11 +100,6 @@ fun QuickModelSwitcherSheet(
         downloadedLlm.firstOrNull { it.id == settings.selectedLocalLlmModelId }?.id
             ?: downloadedLlm.firstOrNull()?.id
     }
-
-    val cloudSttConfigured = settings.byoSttBaseUrl.isNotBlank() &&
-        (settings.hasByoApiKey || settings.byoSttBaseUrl.contains("localhost") || settings.byoSttBaseUrl.contains("127.0.0.1"))
-    val cloudLlmConfigured = settings.byoBaseUrl.isNotBlank() &&
-        (settings.hasByoApiKey || settings.byoBaseUrl.contains("localhost") || settings.byoBaseUrl.contains("127.0.0.1"))
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -146,12 +138,12 @@ fun QuickModelSwitcherSheet(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "QUICK SWITCH",
+                        text = "DOWNLOADED LOCAL MODELS",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
                         color = colors.studioAccent
                     )
                     Text(
-                        text = "Active AI Engines",
+                        text = "Quick Switch",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -182,128 +174,83 @@ fun QuickModelSwitcherSheet(
 
             HorizontalDivider(thickness = 1.dp, color = colors.hairline)
 
-            // Section 1: Voice (STT)
+            // Section 1: Downloaded Local Voice Models (STT)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuickSectionHeader(
                     icon = Icons.Outlined.GraphicEq,
-                    label = "VOICE TRANSCRIPTION (STT)"
-                )
-
-                downloadedVoice.forEach { model ->
-                    val isSelected = settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE &&
-                        activeLocalVoiceId == model.id
-                    QuickEngineOptionRow(
-                        title = model.name,
-                        subtitle = "On-device · ${model.quantization}",
-                        badgeText = "LOCAL",
-                        icon = Icons.Outlined.PhoneAndroid,
-                        selected = isSelected,
-                        testTag = "quick_voice_local_${model.id}",
-                        onClick = {
-                            tick()
-                            onSelectLocalVoice(model)
-                        }
-                    )
-                }
-
-                val isCloudVoiceSelected = settings.sttMode == InferenceEngineMode.BYO_ENDPOINT
-                QuickEngineOptionRow(
-                    title = if (cloudSttConfigured) {
-                        settings.byoSttModelId.ifBlank { "Cloud Voice" }
-                    } else {
-                        "Cloud BYO Voice"
-                    },
-                    subtitle = if (cloudSttConfigured) {
-                        "Cloud API · ${extractCompactHost(settings.byoSttBaseUrl)}"
-                    } else {
-                        "Not configured yet — tap to set up"
-                    },
-                    badgeText = "CLOUD",
-                    icon = Icons.Outlined.CloudQueue,
-                    selected = isCloudVoiceSelected,
-                    testTag = "quick_voice_cloud",
-                    onClick = {
-                        tick()
-                        if (cloudSttConfigured) {
-                            onSelectCloudVoice()
-                        } else {
-                            onDismiss()
-                            onOpenSettings()
-                        }
-                    }
+                    label = "VOICE MODELS (STT)"
                 )
 
                 if (downloadedVoice.isEmpty()) {
-                    Text(
-                        text = "No local voice model downloaded yet. Download one in Settings → Local.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                    EmptyLocalModelPrompt(
+                        message = "No local voice model downloaded yet.",
+                        cta = "Download in Settings",
+                        onClick = {
+                            tick()
+                            onDismiss()
+                            onOpenSettings()
+                        }
                     )
+                } else {
+                    downloadedVoice.forEach { model ->
+                        val isSelected = settings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE &&
+                            activeLocalVoiceId == model.id
+                        QuickEngineOptionRow(
+                            title = model.name,
+                            subtitle = "On-device · ${model.quantization}",
+                            badgeText = if (isSelected) "ACTIVE" else "LOCAL",
+                            icon = Icons.Outlined.PhoneAndroid,
+                            selected = isSelected,
+                            testTag = "quick_voice_local_${model.id}",
+                            onClick = {
+                                tick()
+                                onSelectLocalVoice(model)
+                            }
+                        )
+                    }
                 }
             }
 
             HorizontalDivider(thickness = 1.dp, color = colors.hairline)
 
-            // Section 2: Summary (LLM)
+            // Section 2: Downloaded Local Summary Models (LLM)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuickSectionHeader(
                     icon = Icons.Outlined.AutoAwesome,
-                    label = "MEETING SUMMARY (LLM)"
-                )
-
-                downloadedLlm.forEach { model ->
-                    val isSelected = settings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE &&
-                        activeLocalLlmId == model.id
-                    QuickEngineOptionRow(
-                        title = model.name,
-                        subtitle = "On-device · ${model.quantization}",
-                        badgeText = "LOCAL",
-                        icon = Icons.Outlined.PhoneAndroid,
-                        selected = isSelected,
-                        testTag = "quick_llm_local_${model.id}",
-                        onClick = {
-                            tick()
-                            onSelectLocalLlm(model)
-                        }
-                    )
-                }
-
-                val isCloudLlmSelected = settings.llmMode == InferenceEngineMode.BYO_ENDPOINT
-                val compactCloudModel = settings.byoModelId.substringAfterLast('/').ifBlank { "Cloud LLM" }
-                QuickEngineOptionRow(
-                    title = if (cloudLlmConfigured) compactCloudModel else "Cloud BYO LLM",
-                    subtitle = if (cloudLlmConfigured) {
-                        "Cloud API · ${extractCompactHost(settings.byoBaseUrl)}"
-                    } else {
-                        "Not configured yet — tap to set up"
-                    },
-                    badgeText = "CLOUD",
-                    icon = Icons.Outlined.CloudQueue,
-                    selected = isCloudLlmSelected,
-                    testTag = "quick_llm_cloud",
-                    onClick = {
-                        tick()
-                        if (cloudLlmConfigured) {
-                            onSelectCloudLlm()
-                        } else {
-                            onDismiss()
-                            onOpenSettings()
-                        }
-                    }
+                    label = "SUMMARY MODELS (LLM)"
                 )
 
                 if (downloadedLlm.isEmpty()) {
-                    Text(
-                        text = "No local summary model downloaded yet. Download one in Settings → Local.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                    EmptyLocalModelPrompt(
+                        message = "No local summary model downloaded yet.",
+                        cta = "Download in Settings",
+                        onClick = {
+                            tick()
+                            onDismiss()
+                            onOpenSettings()
+                        }
                     )
+                } else {
+                    downloadedLlm.forEach { model ->
+                        val isSelected = settings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE &&
+                            activeLocalLlmId == model.id
+                        QuickEngineOptionRow(
+                            title = model.name,
+                            subtitle = "On-device · ${model.quantization}",
+                            badgeText = if (isSelected) "ACTIVE" else "LOCAL",
+                            icon = Icons.Outlined.PhoneAndroid,
+                            selected = isSelected,
+                            testTag = "quick_llm_local_${model.id}",
+                            onClick = {
+                                tick()
+                                onSelectLocalLlm(model)
+                            }
+                        )
+                    }
                 }
             }
 
-            // Compact footer link to full settings
+            // Compact footer link to full settings (including downloads & cloud API)
             val footerInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -329,7 +276,7 @@ fun QuickModelSwitcherSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Download models or change Cloud API",
+                        text = "Manage local & cloud models in Settings",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -344,6 +291,43 @@ fun QuickModelSwitcherSheet(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLocalModelPrompt(
+    message: String,
+    cta: String,
+    onClick: () -> Unit
+) {
+    val colors = RecruitTapeTokens.colors
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, colors.hairline),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = cta,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.studioAccent
+            )
         }
     }
 }
@@ -457,10 +441,4 @@ private fun QuickEngineOptionRow(
             }
         }
     }
-}
-
-private fun extractCompactHost(url: String): String {
-    val clean = url.trim().removePrefix("https://").removePrefix("http://")
-    val host = clean.substringBefore('/').substringBefore(':')
-    return host.ifBlank { "Custom" }
 }

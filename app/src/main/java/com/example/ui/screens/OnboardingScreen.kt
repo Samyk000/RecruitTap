@@ -509,61 +509,57 @@ fun OnboardingScreen(
 
 @Composable
 private fun OnboardingUseCasePage(isPageVisible: Boolean) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val viewportHeight = maxHeight
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = 680.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-                    .heightIn(min = (viewportHeight - 40.dp).coerceAtLeast(0.dp)),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "CAPTURE TO CLARITY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RecruitTapeTokens.colors.studioAccent
-                    )
-                    Text(
-                        text = "Record any call.\nGet crisp notes.",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Zero meeting bots. Audio flows seamlessly into speaker-separated notes you can verify in one tap.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "PURE SIGNAL · ZERO FRICTION",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RecruitTapeTokens.colors.studioAccent
+                )
+                Text(
+                    text = "Press record.\nKeep every word.",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Silent, bot-free capture that turns laptop calls and room conversations into live, searchable notes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-                Spacer(Modifier.height(16.dp))
-                AnimatedWaveToNotesScene(isActive = isPageVisible)
-                Spacer(Modifier.height(16.dp))
+            AnimatedWaveToNotesScene(isActive = isPageVisible)
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CompactHighlightRow(
-                        icon = Icons.Outlined.GraphicEq,
-                        title = "One-Tap Studio Capture",
-                        subtitle = "Records room & call audio cleanly in the background, even with your screen locked."
-                    )
-                    CompactHighlightRow(
-                        icon = Icons.Outlined.Transcribe,
-                        title = "Auto Speaker Split",
-                        subtitle = "Separates voices automatically with tap-to-name speaker chips across the transcript."
-                    )
-                    CompactHighlightRow(
-                        icon = Icons.Outlined.AutoAwesome,
-                        title = "No Template Summary",
-                        subtitle = "The AI will give the summary of the conversation—organized naturally with tappable timestamps."
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactHighlightRow(
+                    icon = Icons.Outlined.GraphicEq,
+                    title = "Crystal-Clear Room & Laptop Audio",
+                    subtitle = "Gentle voice leveling captures soft laptop voices and room discussions without missing words."
+                )
+                CompactHighlightRow(
+                    icon = Icons.Outlined.Transcribe,
+                    title = "Live Word-by-Word Transcript",
+                    subtitle = "Follow speech smoothly in real time, then polish automatically with full on-device precision."
+                )
+                CompactHighlightRow(
+                    icon = Icons.Outlined.Groups,
+                    title = "Automatic Speaker Separation",
+                    subtitle = "Distinguishes multiple voices cleanly with tap-to-rename speaker badges across your notes."
+                )
             }
         }
     }
@@ -571,61 +567,57 @@ private fun OnboardingUseCasePage(isPageVisible: Boolean) {
 
 @Composable
 private fun OnboardingAudiencePage(isPageVisible: Boolean) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val viewportHeight = maxHeight
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = 680.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-                    .heightIn(min = (viewportHeight - 40.dp).coerceAtLeast(0.dp)),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "BUILT FOR EVERY MEETING",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RecruitTapeTokens.colors.studioAccent
-                    )
-                    Text(
-                        text = "Every question.\nEvery answer.",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Record team syncs, interviews, or 1:1s—get a clear, organized summary without forcing any rigid template.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "PRIVATE INTELLIGENCE · ON YOUR PHONE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RecruitTapeTokens.colors.studioAccent
+                )
+                Text(
+                    text = "Raw talk in.\nClear decisions out.",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Every question, decision, and next step distilled automatically—stored privately right where you hold it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-                Spacer(Modifier.height(16.dp))
-                AnimatedHiringQaPrivacyScene(isActive = isPageVisible)
-                Spacer(Modifier.height(16.dp))
+            AnimatedHiringQaPrivacyScene(isActive = isPageVisible)
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CompactHighlightRow(
-                        icon = Icons.Outlined.Badge,
-                        title = "No Template Mode",
-                        subtitle = "No Template means the AI will give the summary of the conversation—custom templates stay optional anytime."
-                    )
-                    CompactHighlightRow(
-                        icon = Icons.Outlined.Groups,
-                        title = "Clear Speaker Attribution",
-                        subtitle = "Tracks who said what, captures key questions and answers, and keeps takeaways crisp."
-                    )
-                    CompactHighlightRow(
-                        icon = Icons.Outlined.Lock,
-                        title = "Private & Local-First",
-                        subtitle = "Audio, transcripts, and summaries remain safely on your phone with zero cloud lock-in."
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactHighlightRow(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = "Effortless AI Summaries",
+                    subtitle = "Adapts naturally to any meeting—or switch to custom templates whenever you want structure."
+                )
+                CompactHighlightRow(
+                    icon = Icons.Outlined.Badge,
+                    title = "Tap-to-Verify Timestamps",
+                    subtitle = "Every takeaway jumps straight back to the exact spoken moment for instant verification."
+                )
+                CompactHighlightRow(
+                    icon = Icons.Outlined.Lock,
+                    title = "100% Local-First Privacy",
+                    subtitle = "Runs offline with on-device models, or connects optionally to your own cloud API in Settings."
+                )
             }
         }
     }
@@ -639,7 +631,7 @@ private fun CompactHighlightRow(
 ) {
     val colors = RecruitTapeTokens.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, colors.hairline),
@@ -647,22 +639,22 @@ private fun CompactHighlightRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(11.dp),
                 color = colors.studioAccentContainer,
                 border = BorderStroke(1.dp, colors.studioAccent.copy(alpha = 0.30f)),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
                         tint = colors.studioAccent,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -736,12 +728,12 @@ private fun OnboardingModelsPage(
         item {
             EditorialCard(
                 containerColor = if (voiceReady && llmReady) {
-                    RecruitTapeTokens.colors.addedContainer
+                    RecruitTapeTokens.colors.studioAccentContainer
                 } else {
                     MaterialTheme.colorScheme.surface
                 },
                 borderColor = if (voiceReady && llmReady) {
-                    RecruitTapeTokens.colors.addedInk.copy(alpha = 0.35f)
+                    RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.42f)
                 } else {
                     RecruitTapeTokens.colors.hairline
                 }
@@ -841,20 +833,20 @@ private fun OnboardingSectionHeading(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isDone) RecruitTapeTokens.colors.addedInk else RecruitTapeTokens.colors.studioAccent,
+                    tint = RecruitTapeTokens.colors.studioAccent,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = eyebrow,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isDone) RecruitTapeTokens.colors.addedInk else RecruitTapeTokens.colors.studioAccent
+                    color = RecruitTapeTokens.colors.studioAccent
                 )
             }
             EditorialBadge(
                 label = if (isDone) "READY" else countLabel,
-                contentColor = if (isDone) RecruitTapeTokens.colors.addedInk else MaterialTheme.colorScheme.onSurfaceVariant,
-                containerColor = if (isDone) RecruitTapeTokens.colors.addedContainer else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (isDone) RecruitTapeTokens.colors.studioAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = if (isDone) RecruitTapeTokens.colors.studioAccentContainer else MaterialTheme.colorScheme.surfaceVariant,
                 mono = true
             )
         }
@@ -886,7 +878,7 @@ private fun ChecklistStepRow(
             Icon(
                 imageVector = if (done) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                 contentDescription = if (done) "Completed" else "Pending",
-                tint = if (done) RecruitTapeTokens.colors.addedInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (done) RecruitTapeTokens.colors.studioAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(8.dp))
@@ -895,13 +887,13 @@ private fun ChecklistStepRow(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (done) FontWeight.SemiBold else FontWeight.Medium
                 ),
-                color = if (done) RecruitTapeTokens.colors.addedInk else MaterialTheme.colorScheme.onBackground
+                color = if (done) RecruitTapeTokens.colors.studioAccent else MaterialTheme.colorScheme.onBackground
             )
         }
         EditorialBadge(
             label = statusTag,
-            contentColor = if (done) RecruitTapeTokens.colors.addedInk else MaterialTheme.colorScheme.onSurfaceVariant,
-            containerColor = if (done) RecruitTapeTokens.colors.addedContainer else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = if (done) RecruitTapeTokens.colors.studioAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            containerColor = if (done) RecruitTapeTokens.colors.studioAccentContainer else MaterialTheme.colorScheme.surfaceVariant,
             mono = true
         )
     }
@@ -927,7 +919,7 @@ private fun OnboardingModelCard(
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isReady) colors.addedInk.copy(alpha = 0.45f) else colors.hairline
+            color = if (isReady) colors.studioAccent.copy(alpha = 0.48f) else colors.hairline
         ),
         shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
@@ -984,8 +976,8 @@ private fun OnboardingModelCard(
                         isReady -> {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = colors.addedContainer,
-                                border = BorderStroke(1.dp, colors.addedInk.copy(alpha = 0.35f))
+                                color = colors.studioAccentContainer,
+                                border = BorderStroke(1.dp, colors.studioAccent.copy(alpha = 0.38f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -995,13 +987,13 @@ private fun OnboardingModelCard(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Downloaded",
-                                        tint = colors.addedInk,
+                                        tint = colors.studioAccent,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = "Ready",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.addedInk
+                                        color = colors.studioAccent
                                     )
                                 }
                             }

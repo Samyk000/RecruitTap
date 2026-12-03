@@ -85,18 +85,66 @@ object RecordingStateHolder {
     }
 
     fun updateLiveDraft(draftText: String) {
+        val normalized = draftText.trim().replace(Regex("\\s+"), " ")
         _telemetry.update { state ->
-            if (state.liveDraftText == draftText) state else state.copy(liveDraftText = draftText)
+            if (normalized.isEmpty()) {
+                if (state.liveDraftText.isEmpty()) state else state.copy(liveDraftText = "")
+            } else {
+                // Strip any leading 1-3 words already committed at the end of the previous line
+                val lastCommitted = state.liveTranscriptLines.lastOrNull()?.text.orEmpty()
+                val deduped = stripLeadingOverlap(lastCommitted, normalized)
+                if (deduped.isEmpty()) {
+                    state
+                } else {
+                    // Prevent jarring 1-frame flicker when a noisy shorter partial momentarily replaces a fuller partial
+                    val prev = state.liveDraftText
+                    val looksLikeBriefTruncation = prev.length >= 12 &&
+                        deduped.length <= 4 &&
+                        prev.startsWith(deduped, ignoreCase = true)
+                    if (looksLikeBriefTruncation || prev == deduped) {
+                        state
+                    } else {
+                        state.copy(liveDraftText = deduped)
+                    }
+                }
+            }
         }
     }
 
     fun commitLiveTranscript(entry: LiveTranscriptEntry) {
-        _telemetry.update { state ->
-            state.copy(
-                liveTranscriptLines = (state.liveTranscriptLines + entry).takeLast(160),
-                liveDraftText = ""
-            )
+        val cleanedText = entry.text.trim().replace(Regex("\\s+"), " ")
+        if (cleanedText.isBlank()) {
+            updateLiveDraft("")
+            return
         }
+        _telemetry.update { state ->
+            val lastCommitted = state.liveTranscriptLines.lastOrNull()?.text.orEmpty()
+            val deduped = stripLeadingOverlap(lastCommitted, cleanedText)
+            if (deduped.isBlank()) {
+                state.copy(liveDraftText = "")
+            } else {
+                val updatedEntry = entry.copy(text = deduped)
+                state.copy(
+                    liveTranscriptLines = (state.liveTranscriptLines + updatedEntry).takeLast(160),
+                    liveDraftText = ""
+                )
+            }
+        }
+    }
+
+    private fun stripLeadingOverlap(prevText: String, nextText: String): String {
+        if (prevText.isBlank() || nextText.isBlank()) return nextText.trim()
+        val prevWords = prevText.trim().split(Regex("\\s+"))
+        val nextWords = nextText.trim().split(Regex("\\s+"))
+        val maxOverlap = minOf(3, prevWords.size, nextWords.size)
+        for (k in maxOverlap downTo 1) {
+            val tail = prevWords.takeLast(k).map { it.lowercase().trim('.', ',', '!', '?', ';', ':') }
+            val head = nextWords.take(k).map { it.lowercase().trim('.', ',', '!', '?', ';', ':') }
+            if (tail == head) {
+                return nextWords.drop(k).joinToString(" ").trim()
+            }
+        }
+        return nextText.trim()
     }
 
     fun appendLiveTranscript(entry: LiveTranscriptEntry) {

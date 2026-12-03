@@ -412,8 +412,8 @@ private fun MeetingArchiveCard(
         )
         hasSummary -> Triple(
             "SUMMARIZED",
-            RecruitTapeTokens.colors.addedInk,
-            RecruitTapeTokens.colors.addedContainer
+            RecruitTapeTokens.colors.studioAccent,
+            RecruitTapeTokens.colors.studioAccentContainer
         )
         meeting.processingState == MeetingProcessingState.READY -> Triple(
             "TRANSCRIBED",

@@ -73,7 +73,10 @@ private data class AccentSpec(
 )
 
 fun previewAccentSwatchColor(accentColor: AppAccentColor, isDark: Boolean): Color =
-    resolveAccentSpec(accentColor, isDark).accent
+    when (accentColor) {
+        AppAccentColor.TEAL_CYAN -> if (isDark) TealCyanDark else OffWhiteSwatchLight
+        else -> resolveAccentSpec(accentColor, isDark).accent
+    }
 
 fun previewAccentAuroraColors(accentColor: AppAccentColor, isDark: Boolean): List<Color> {
     val spec = resolveAccentSpec(accentColor, isDark)
@@ -110,7 +113,7 @@ private fun resolveAccentSpec(accentColor: AppAccentColor, isDark: Boolean): Acc
         AppAccentColor.TEAL_CYAN -> if (isDark) {
             AccentSpec(TealCyanDark, TealCyanDarkContainer, ObsidianCanvas, TealAuroraB, TealAuroraC)
         } else {
-            AccentSpec(TealCyanLight, TealCyanLightContainer, CottonWhite, TealAuroraB, TealAuroraC)
+            AccentSpec(TealCyanLight, TealCyanLightContainer, Color(0xFFFAF8F3), TealAuroraB, TealAuroraC)
         }
     }
 
