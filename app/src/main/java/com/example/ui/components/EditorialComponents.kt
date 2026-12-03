@@ -473,30 +473,14 @@ fun EditorialCard(
     glowAccent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val isDark = RecruitTapeTokens.prefs.isDarkTheme
     val colors = RecruitTapeTokens.colors
-    val resolvedContainer = if (isDark && containerColor == MaterialTheme.colorScheme.surface) {
-        containerColor.copy(alpha = 0.86f)
-    } else {
-        containerColor
-    }
     val borderStroke = when {
         glowAccent -> BorderStroke(
-            width = 1.25.dp,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    colors.auroraPrimary.copy(alpha = 0.72f),
-                    colors.auroraSecondary.copy(alpha = 0.28f)
-                )
-            )
+            width = 1.15.dp,
+            color = colors.studioAccent.copy(alpha = 0.56f)
         )
         borderColor != null -> BorderStroke(1.dp, borderColor)
-        else -> BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(
-                colors = listOf(colors.glassBorderTop, colors.glassBorderBottom)
-            )
-        )
+        else -> BorderStroke(1.dp, colors.hairline)
     }
 
     val resolvedContentColor = when (containerColor) {
@@ -509,10 +493,10 @@ fun EditorialCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = resolvedContainer,
+        color = containerColor,
         contentColor = resolvedContentColor,
         border = borderStroke,
-        shadowElevation = if (isDark) 0.dp else 2.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {
         Column(
@@ -534,7 +518,7 @@ fun EditorialBadge(
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         color = containerColor,
-        border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.22f))
+        border = BorderStroke(0.85.dp, contentColor.copy(alpha = 0.24f))
     ) {
         Text(
             text = label,

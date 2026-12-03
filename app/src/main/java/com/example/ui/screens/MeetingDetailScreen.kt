@@ -390,10 +390,10 @@ fun MeetingDetailScreen(
         }
         HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
 
-        val isDark = RecruitTapeTokens.prefs.isDarkTheme
         // Compact Audio Player Strip
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.72f else 0.90f),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth()
         ) {
             CompactAudioPlayerBar(
@@ -407,8 +407,17 @@ fun MeetingDetailScreen(
         HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
 
         // Segmented Switcher: Transcript | Summary
+        val detailSegColors = SegmentedButtonDefaults.colors(
+            activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            activeContentColor = MaterialTheme.colorScheme.onBackground,
+            activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+            inactiveContainerColor = MaterialTheme.colorScheme.surface,
+            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            inactiveBorderColor = RecruitTapeTokens.colors.hairline
+        )
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.72f else 0.90f),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth()
         ) {
             SingleChoiceSegmentedButtonRow(
@@ -433,6 +442,7 @@ fun MeetingDetailScreen(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
                         shape = SegmentedButtonDefaults.itemShape(idx, MeetingDetailTab.entries.size),
+                        colors = detailSegColors,
                         modifier = Modifier.testTag("meeting_tab_${tab.name.lowercase()}")
                     ) {
                         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)

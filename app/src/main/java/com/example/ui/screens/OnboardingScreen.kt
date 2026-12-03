@@ -266,9 +266,7 @@ fun OnboardingScreen(
             // Bottom Navigation & Entry Gate Footer
             HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(
-                    alpha = if (RecruitTapeTokens.prefs.isDarkTheme) 0.86f else 0.96f
-                ),
+                color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -640,35 +638,35 @@ private fun CompactHighlightRow(
     subtitle: String
 ) {
     val colors = RecruitTapeTokens.colors
-    val isDark = RecruitTapeTokens.prefs.isDarkTheme
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.96f),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, colors.hairline),
-        shadowElevation = if (isDark) 0.dp else 1.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = colors.studioAccentContainer,
-                modifier = Modifier.size(42.dp)
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, colors.hairline),
+                modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = colors.studioAccent,
-                        modifier = Modifier.size(20.dp)
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -922,17 +920,16 @@ private fun OnboardingModelCard(
         0f
     }
     val colors = RecruitTapeTokens.colors
-    val isDark = RecruitTapeTokens.prefs.isDarkTheme
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.86f else 0.98f),
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = 1.dp,
             color = if (isReady) colors.addedInk.copy(alpha = 0.45f) else colors.hairline
         ),
-        shadowElevation = if (isDark) 0.dp else 1.5.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

@@ -108,9 +108,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Cached Obsidian Glass / Daylight Studio atmospheric container.
- * Uses `drawWithCache` so radial gradient shaders allocate ONLY when size/theme/intensity change,
- * eliminating per-frame GPU allocations across every screen.
+ * Architectural Monochrome Hairline Canvas Backdrop.
+ * Provides a calm, zero-haze studio surface with an ultra-subtle top hairline light sheen
+ * so crisp 1dp borders, isometric line figures, and editorial typography command full clarity.
  */
 @Composable
 fun AmbientStudioBackground(
@@ -119,44 +119,27 @@ fun AmbientStudioBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val bgColor = MaterialTheme.colorScheme.background
-    val auroraA = RecruitTapeTokens.colors.auroraPrimary
-    val auroraB = RecruitTapeTokens.colors.auroraSecondary
+    val onBgColor = MaterialTheme.colorScheme.onBackground
+    val hairline = RecruitTapeTokens.colors.hairline
     val isDark = RecruitTapeTokens.prefs.isDarkTheme
 
-    val onBgColor = MaterialTheme.colorScheme.onBackground
     CompositionLocalProvider(LocalContentColor provides onBgColor) {
         Box(
             modifier = modifier
                 .fillMaxSize()
                 .background(bgColor)
                 .drawWithCache {
-                    val topAlphaA = (if (isDark) 0.16f else 0.08f) * intensity
-                    val topAlphaB = (if (isDark) 0.10f else 0.05f) * intensity
-                    val centerA = Offset(size.width * 0.28f, -size.height * 0.04f)
-                    val radiusA = (size.width * 0.92f).coerceAtLeast(1f)
-                    val centerB = Offset(size.width * 0.85f, size.height * 0.08f)
-                    val radiusB = (size.width * 0.72f).coerceAtLeast(1f)
-
-                    val brushA = Brush.radialGradient(
+                    val topSheenAlpha = (if (isDark) 0.14f else 0.24f) * intensity.coerceIn(0f, 1.2f)
+                    val topBrush = Brush.verticalGradient(
                         colors = listOf(
-                            auroraA.copy(alpha = topAlphaA),
-                            auroraA.copy(alpha = topAlphaA * 0.32f),
+                            hairline.copy(alpha = topSheenAlpha),
                             Color.Transparent
                         ),
-                        center = centerA,
-                        radius = radiusA
-                    )
-                    val brushB = Brush.radialGradient(
-                        colors = listOf(
-                            auroraB.copy(alpha = topAlphaB),
-                            Color.Transparent
-                        ),
-                        center = centerB,
-                        radius = radiusB
+                        startY = 0f,
+                        endY = (size.height * 0.22f).coerceAtLeast(1f)
                     )
                     onDrawBehind {
-                        drawCircle(brush = brushA, center = centerA, radius = radiusA)
-                        drawCircle(brush = brushB, center = centerB, radius = radiusB)
+                        drawRect(brush = topBrush)
                     }
                 },
             content = content
@@ -1046,13 +1029,12 @@ fun ShimmeringSummaryProgressBar(
         }
 
         clipPath(fillPath) {
-            // Multi-stop liquid studio gradient fill
+            // Precision studio-accent fill (clean monochrome-disciplined signal pop)
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        colors.auroraPrimary,
-                        colors.auroraSecondary,
-                        colors.auroraTertiary
+                        colors.studioAccent,
+                        colors.studioAccent.copy(alpha = 0.86f)
                     ),
                     startX = 0f,
                     endX = size.width
@@ -1577,14 +1559,9 @@ fun FloatingProcessingTopPill(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.92f else 0.97f),
-            border = BorderStroke(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(colors.dockBorderTop, colors.dockBorderBottom)
-                )
-            ),
-            shadowElevation = if (isDark) 12.dp else 8.dp
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, colors.hairlineStrong),
+            shadowElevation = if (isDark) 8.dp else 4.dp
         ) {
             Row(
                 modifier = Modifier
@@ -1593,13 +1570,13 @@ fun FloatingProcessingTopPill(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Mini Radial Progress Ring
+                // Crisp monochrome track + restrained single-accent radial ring
                 Canvas(modifier = Modifier.size(18.dp)) {
-                    val strokePx = 2.2.dp.toPx()
+                    val strokePx = 2.dp.toPx()
                     val inset = strokePx / 2f
                     val arcSize = Size(size.width - strokePx, size.height - strokePx)
                     drawArc(
-                        color = colors.hairlineStrong.copy(alpha = if (isDark) 0.55f else 0.7f),
+                        color = colors.hairlineStrong,
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -1608,11 +1585,9 @@ fun FloatingProcessingTopPill(
                         style = Stroke(width = strokePx)
                     )
                     val startAngle = if (task.progress == null) indeterminateSweepAngle.value else -90f
-                    val sweep = if (task.progress == null) 110f else (animatedProgress * 360f).coerceAtLeast(14f)
+                    val sweep = if (task.progress == null) 105f else (animatedProgress * 360f).coerceAtLeast(14f)
                     drawArc(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(colors.auroraPrimary, colors.auroraSecondary, colors.auroraTertiary, colors.auroraPrimary)
-                        ),
+                        color = colors.studioAccent,
                         startAngle = startAngle,
                         sweepAngle = sweep,
                         useCenter = false,
@@ -1622,7 +1597,7 @@ fun FloatingProcessingTopPill(
                     )
                     drawCircle(
                         color = colors.studioAccent,
-                        radius = 2.2.dp.toPx(),
+                        radius = 2.dp.toPx(),
                         center = Offset(size.width / 2f, size.height / 2f)
                     )
                 }

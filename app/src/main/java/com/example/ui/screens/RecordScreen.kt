@@ -329,15 +329,15 @@ fun RecordScreen(
                 leading = {
                     Surface(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .testTag("record_header_app_icon"),
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             width = 1.dp,
-                            color = RecruitTapeTokens.colors.glassBorderTop.copy(alpha = 0.85f)
+                            color = RecruitTapeTokens.colors.hairline
                         ),
-                        shadowElevation = if (RecruitTapeTokens.prefs.isDarkTheme) 0.dp else 2.dp
+                        shadowElevation = 0.dp
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_recruittape_app_icon),
@@ -421,6 +421,14 @@ fun RecordScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         // Two-Way Mobile Call & Meeting Capture Mode Switcher
+                        val modeColors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            activeContentColor = MaterialTheme.colorScheme.onBackground,
+                            activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+                            inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            inactiveBorderColor = RecruitTapeTokens.colors.hairline
+                        )
                         SingleChoiceSegmentedButtonRow(
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -429,6 +437,7 @@ fun RecordScreen(
                                 onClick = { viewModel.setCaptureMode(AudioCaptureMode.SPEAKERPHONE_ROOM) },
                                 enabled = !isActive && !isSaving,
                                 shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                colors = modeColors,
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Outlined.PhoneInTalk,
@@ -445,6 +454,7 @@ fun RecordScreen(
                                 onClick = { viewModel.setCaptureMode(AudioCaptureMode.APP_AUDIO_AND_MIC) },
                                 enabled = !isActive && !isSaving,
                                 shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                colors = modeColors,
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Videocam,
@@ -715,17 +725,18 @@ private fun LiveTranscriptPanel(
 
     Surface(
         modifier = modifier.testTag("live_transcript_card"),
-        shape = MaterialTheme.shapes.large,
-        color = if (isDark) MaterialTheme.colorScheme.surface.copy(alpha = 0.86f) else MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = 1.dp,
             color = if (isRecording && liveEnabled) {
-                RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.42f)
+                RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.52f)
             } else {
-                RecruitTapeTokens.colors.glassBorderTop.copy(alpha = 0.65f)
+                RecruitTapeTokens.colors.hairline
             }
         ),
-        shadowElevation = if (isDark) 0.dp else 2.dp
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Compact Header Bar — stays neatly closed when OFF; tapping header or switch toggles smoothly

@@ -270,8 +270,17 @@ fun ModelsScreen(
         // 4 Compact Segmented Tabs: Setup | Local | Cloud | Style
         val haptic = LocalHapticFeedback.current
         val uiPrefs = RecruitTapeTokens.prefs
+        val settingsSegColors = SegmentedButtonDefaults.colors(
+            activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            activeContentColor = MaterialTheme.colorScheme.onBackground,
+            activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+            inactiveContainerColor = MaterialTheme.colorScheme.surface,
+            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            inactiveBorderColor = RecruitTapeTokens.colors.hairline
+        )
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (uiPrefs.isDarkTheme) 0.72f else 0.88f),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth()
         ) {
             SingleChoiceSegmentedButtonRow(
@@ -294,6 +303,7 @@ fun ModelsScreen(
                             index = idx,
                             count = SettingsTab.entries.size
                         ),
+                        colors = settingsSegColors,
                         icon = {},
                         modifier = Modifier.testTag("settings_tab_${tab.name.lowercase()}")
                     ) {
@@ -1341,6 +1351,15 @@ private fun AppearanceTab(
         }
     }
 
+    val appearanceSegColors = SegmentedButtonDefaults.colors(
+        activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+        activeContentColor = MaterialTheme.colorScheme.onBackground,
+        activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+        inactiveContainerColor = MaterialTheme.colorScheme.surface,
+        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        inactiveBorderColor = RecruitTapeTokens.colors.hairline
+    )
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -1353,7 +1372,7 @@ private fun AppearanceTab(
                     Icon(
                         imageVector = if (uiPrefs.isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
                         contentDescription = null,
-                        tint = RecruitTapeTokens.colors.studioAccent,
+                        tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -1361,7 +1380,7 @@ private fun AppearanceTab(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Switch between Archival Paper light mode, Obsidian Studio dark mode, or follow your phone.",
+                    text = "Switch between Alabaster Paper light mode, Matte Graphite dark mode, or follow your phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1380,6 +1399,7 @@ private fun AppearanceTab(
                                 onSelectThemeMode(mode)
                             },
                             shape = SegmentedButtonDefaults.itemShape(idx, AppThemeMode.entries.size),
+                            colors = appearanceSegColors,
                             icon = {
                                 Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
@@ -1392,7 +1412,7 @@ private fun AppearanceTab(
             }
         }
 
-        // 2. Full-App Accent Color Picker (Studio Red, Lime Green, Smoky Blue, Subtle Orange)
+        // 2. Full-App Accent Signal Picker (Restrained Monochrome Accent Pops)
         item {
             EditorialCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1403,11 +1423,11 @@ private fun AppearanceTab(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(text = "Accent Color", style = MaterialTheme.typography.titleMedium)
+                    Text(text = "Accent Signal", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Re-tints the record ring, active highlights, progress bars, and primary buttons across the entire app.",
+                    text = "Tints live recording signals, active indicators, progress bars, and primary actions while keeping surfaces crisp monochrome.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1422,10 +1442,9 @@ private fun AppearanceTab(
                             rowItems.forEach { accent ->
                                 val isSelected = settings.accentColor == accent
                                 val swatchColor = previewAccentSwatchColor(accent, uiPrefs.isDarkTheme)
-                                val auroraColors = previewAccentAuroraColors(accent, uiPrefs.isDarkTheme)
                                 val borderColor by animateColorAsState(
                                     targetValue = if (isSelected) swatchColor else RecruitTapeTokens.colors.hairline,
-                                    animationSpec = tween(if (uiPrefs.smoothAnimations) 220 else 0),
+                                    animationSpec = tween(if (uiPrefs.smoothAnimations) 200 else 0),
                                     label = "accentSwatchBorder"
                                 )
                                 val interaction = remember { MutableInteractionSource() }
@@ -1433,16 +1452,16 @@ private fun AppearanceTab(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(64.dp)
+                                        .height(60.dp)
                                         .pressScale(interaction)
                                         .testTag("accent_swatch_${accent.name.lowercase()}"),
                                     shape = MaterialTheme.shapes.small,
                                     color = if (isSelected) {
-                                        swatchColor.copy(alpha = if (uiPrefs.isDarkTheme) 0.18f else 0.12f)
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     } else {
-                                        MaterialTheme.colorScheme.background.copy(alpha = if (uiPrefs.isDarkTheme) 0.65f else 1f)
+                                        MaterialTheme.colorScheme.background
                                     },
-                                    border = BorderStroke(if (isSelected) 1.8.dp else 1.dp, borderColor),
+                                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
                                     interactionSource = interaction,
                                     onClick = {
                                         tick()
@@ -1458,11 +1477,9 @@ private fun AppearanceTab(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(30.dp)
+                                                .size(26.dp)
                                                 .clip(CircleShape)
-                                                .background(
-                                                    Brush.linearGradient(colors = auroraColors)
-                                                ),
+                                                .background(swatchColor),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             if (isSelected) {
@@ -1470,7 +1487,7 @@ private fun AppearanceTab(
                                                     imageVector = Icons.Default.Check,
                                                     contentDescription = "Selected",
                                                     tint = RecruitTapeTokens.colors.onStudioAccent,
-                                                    modifier = Modifier.size(16.dp)
+                                                    modifier = Modifier.size(14.dp)
                                                 )
                                             }
                                         }

@@ -3,76 +3,76 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // =============================================================================
-// Obsidian Glass Studio Dark — Deep Flagship Dark-First Palette
+// Hairline Matte Graphite Dark — Architectural Carbon & Chalk Palette
 // =============================================================================
-val ObsidianCanvas = Color(0xFF07090F)
-val ObsidianSurface = Color(0xFF10141F)
-val ObsidianSurfaceElevated = Color(0xFF151B29)
-val ObsidianSurfaceVariant = Color(0xFF1A2133)
-val ObsidianHairline = Color(0x18FFFFFF)       // Crisp 9.5% frosted glass edge
-val ObsidianHairlineStrong = Color(0x2EFFFFFF) // 18% elevated specular edge
-val ObsidianSpecularTop = Color(0x30FFFFFF)    // Luminous top glass rim
-val ObsidianSpecularBottom = Color(0x0DFFFFFF) // Soft fading bottom glass rim
-val ObsidianDockRimTop = Color(0xFF3A4358)     // Subtle smoked slate-gray upper dock rim (no stark white glare)
-val ObsidianDockRimBottom = Color(0xFF1D2332)  // Soft receding charcoal-slate lower dock rim
+val ObsidianCanvas = Color(0xFF0B0C0F)
+val ObsidianSurface = Color(0xFF13151A)
+val ObsidianSurfaceElevated = Color(0xFF171A21)
+val ObsidianSurfaceVariant = Color(0xFF1C2028)
+val ObsidianHairline = Color(0xFF262A33)       // Precision smoked-chalk 1dp hairline
+val ObsidianHairlineStrong = Color(0xFF383E4B) // Crisp elevated structural hairline
+val ObsidianSpecularTop = Color(0xFF2F3440)    // Subtle top architectural edge
+val ObsidianSpecularBottom = Color(0xFF20242C) // Quiet bottom edge
+val ObsidianDockRimTop = Color(0xFF363C49)     // Precision upper dock rim
+val ObsidianDockRimBottom = Color(0xFF22262F)  // Quiet receding lower dock rim
 
-val WarmIvoryInk = Color(0xFFF5F7FC)
-val SilverGraphite = Color(0xFF94A0B8)
+val WarmIvoryInk = Color(0xFFF4F5F7)
+val SilverGraphite = Color(0xFF9096A6)
 
 // =============================================================================
-// Daylight Studio Light — Airy Frosted Light Parity Palette
+// Hairline Alabaster Paper Light — Architectural Ink & Paper Palette
 // =============================================================================
-val ArchivalPaper = Color(0xFFF2F5FA)
+val ArchivalPaper = Color(0xFFFAF9F6)
 val CottonWhite = Color(0xFFFFFFFF)
-val SoftLinen = Color(0xFFE7ECF5)
-val WarmStone = Color(0xFFD9E1EE)
-val WarmStoneDark = Color(0xFFC0CCE0)
-val LightSpecularTop = Color(0xFFFFFFFF)
-val LightSpecularBottom = Color(0xFFD2DCEB)
+val SoftLinen = Color(0xFFF2F0EB)
+val WarmStone = Color(0xFFE4E2DC)
+val WarmStoneDark = Color(0xFFCFCBC2)
+val LightSpecularTop = Color(0xFFE6E4DE)
+val LightSpecularBottom = Color(0xFFDAD7CF)
 
-val CharcoalInk = Color(0xFF0F172A)
-val SlateGraphite = Color(0xFF475569)
-val MutedStone = Color(0xFF64748B)
+val CharcoalInk = Color(0xFF111214)
+val SlateGraphite = Color(0xFF5C606B)
+val MutedStone = Color(0xFF7B808C)
 
 // =============================================================================
-// 4 Vivid Luminous Studio Accents + Siri-Style Multi-Color Aurora Triads
+// 4 Restrained High-Precision Studio Accents (Crisp Functional Pops)
 // =============================================================================
 
-// 1. Crimson Glow (Signature flagship crimson + magenta-violet + warm coral)
-val CrimsonGlowDark = Color(0xFFFF2E54)
-val CrimsonGlowDarkContainer = Color(0xFF33101D)
-val CrimsonGlowLight = Color(0xFFE11D48)
-val CrimsonGlowLightContainer = Color(0xFFFFE4EC)
-val CrimsonAuroraB = Color(0xFFD946EF)
-val CrimsonAuroraC = Color(0xFFFF7A59)
+// 1. Studio Crimson (Signature signal crimson)
+val CrimsonGlowDark = Color(0xFFFF3B5C)
+val CrimsonGlowDarkContainer = Color(0xFF2B1319)
+val CrimsonGlowLight = Color(0xFFD91F45)
+val CrimsonGlowLightContainer = Color(0xFFFDF0F2)
+val CrimsonAuroraB = Color(0xFFE14E79)
+val CrimsonAuroraC = Color(0xFFFF6E5E)
 
-// 2. Electric Lime (Vivid studio neon lime + mint + electric cyan)
-val ElectricLimeDark = Color(0xFFA8FF24)
-val ElectricLimeDarkContainer = Color(0xFF1A2E0B)
-val ElectricLimeLight = Color(0xFF4D9E00)
-val ElectricLimeLightContainer = Color(0xFFEBFAD8)
-val LimeAuroraB = Color(0xFF00F5B8)
-val LimeAuroraC = Color(0xFF22D3EE)
+// 2. Electric Lime (Precision signal lime)
+val ElectricLimeDark = Color(0xFFA6F73B)
+val ElectricLimeDarkContainer = Color(0xFF1A2811)
+val ElectricLimeLight = Color(0xFF3F8A00)
+val ElectricLimeLightContainer = Color(0xFFF2FAE8)
+val LimeAuroraB = Color(0xFF2DD4A8)
+val LimeAuroraC = Color(0xFF38BDF8)
 
-// 3. Cobalt Pulse (Electric studio cobalt + indigo violet + ice cyan)
-val CobaltPulseDark = Color(0xFF3B82F6)
-val CobaltPulseDarkContainer = Color(0xFF102242)
-val CobaltPulseLight = Color(0xFF2563EB)
-val CobaltPulseLightContainer = Color(0xFFE0ECFF)
-val CobaltAuroraB = Color(0xFF8B5CF6)
-val CobaltAuroraC = Color(0xFF22D3EE)
+// 3. Cobalt Pulse (Architectural signal cobalt)
+val CobaltPulseDark = Color(0xFF4F8FF7)
+val CobaltPulseDarkContainer = Color(0xFF132036)
+val CobaltPulseLight = Color(0xFF1D5CE0)
+val CobaltPulseLightContainer = Color(0xFFEDF3FE)
+val CobaltAuroraB = Color(0xFF7B6EF6)
+val CobaltAuroraC = Color(0xFF38BDF8)
 
-// 4. Amber Spark (Luminous studio amber + solar gold + rose flame)
-val AmberSparkDark = Color(0xFFFF9224)
-val AmberSparkDarkContainer = Color(0xFF361E0A)
-val AmberSparkLight = Color(0xFFEA580C)
-val AmberSparkLightContainer = Color(0xFFFFEDD5)
-val AmberAuroraB = Color(0xFFFFD43B)
-val AmberAuroraC = Color(0xFFFF4D6D)
+// 4. Amber Spark (Instrument signal amber)
+val AmberSparkDark = Color(0xFFFF9A2E)
+val AmberSparkDarkContainer = Color(0xFF2E1E10)
+val AmberSparkLight = Color(0xFFD95314)
+val AmberSparkLightContainer = Color(0xFFFEF3EB)
+val AmberAuroraB = Color(0xFFF5B731)
+val AmberAuroraC = Color(0xFFFF5E6C)
 
 // Legacy aliases preserved for internal compatibility
 val StudioVermilion = CrimsonGlowLight
-val StudioVermilionDark = Color(0xFFBE123C)
+val StudioVermilionDark = Color(0xFFB51638)
 val VermilionTint = CrimsonGlowLightContainer
 
 // =============================================================================

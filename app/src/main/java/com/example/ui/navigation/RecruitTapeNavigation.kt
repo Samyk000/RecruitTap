@@ -232,9 +232,7 @@ fun RecruitTapeShell(
                     .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
                 NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(
-                        alpha = if (uiPrefs.isDarkTheme) 0.92f else 0.96f
-                    ),
+                    containerColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     AppDestination.entries.forEach { dest ->
@@ -252,7 +250,7 @@ fun RecruitTapeShell(
                             colors = NavigationRailItemDefaults.colors(
                                 selectedIconColor = RecruitTapeTokens.colors.studioAccent,
                                 selectedTextColor = MaterialTheme.colorScheme.onBackground,
-                                indicatorColor = RecruitTapeTokens.colors.studioAccentContainer,
+                                indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
@@ -260,7 +258,7 @@ fun RecruitTapeShell(
                         )
                     }
                 }
-                VerticalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.glassBorderTop)
+                VerticalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
                 mainContent(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
@@ -321,8 +319,9 @@ fun RecruitTapeShell(
 }
 
 /**
- * Floating obsidian glass capsule navigation dock with a specular vertical gradient rim,
- * sliding spring-animated active pill, subtle under-tab accent glow, and tactile micro-interactions.
+ * Sleek Floating Hairline Capsule Navigation Dock:
+ * Precision 1dp monochrome hairline border, clean neutral sliding active capsule with crisp
+ * border, restrained single-accent icon + subtle indicator dot, and spring-damped motion.
  */
 @Composable
 private fun FloatingGlassNavDock(
@@ -340,8 +339,8 @@ private fun FloatingGlassNavDock(
         targetValue = selectedIndex.toFloat(),
         animationSpec = if (uiPrefs.smoothAnimations) {
             spring(
-                dampingRatio = 0.74f,
-                stiffness = 420f
+                dampingRatio = 0.78f,
+                stiffness = 460f
             )
         } else {
             tween(0)
@@ -349,10 +348,8 @@ private fun FloatingGlassNavDock(
         label = "floatingDockActiveIndex"
     )
 
-    val dockShape = RoundedCornerShape(28.dp)
-    val pillShape = RoundedCornerShape(22.dp)
-    val accentColor = colors.studioAccent
-    val accentGlowAlpha = if (isDark) 0.24f else 0.14f
+    val dockShape = RoundedCornerShape(26.dp)
+    val pillShape = RoundedCornerShape(20.dp)
 
     Box(
         modifier = modifier
@@ -366,51 +363,19 @@ private fun FloatingGlassNavDock(
                 .fillMaxWidth()
                 .widthIn(max = 420.dp),
             shape = dockShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.90f else 0.95f),
-            border = BorderStroke(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        colors.dockBorderTop,
-                        colors.dockBorderBottom
-                    )
-                )
-            ),
-            shadowElevation = if (isDark) 14.dp else 10.dp
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, colors.hairlineStrong),
+            shadowElevation = if (isDark) 10.dp else 5.dp
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.glassBorderTop.copy(alpha = if (isDark) 0.06f else 0.32f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .drawBehind {
-                        val slotWidth = size.width / destinations.size
-                        val glowCenterX = (animatedIndex + 0.5f) * slotWidth
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    accentColor.copy(alpha = accentGlowAlpha),
-                                    Color.Transparent
-                                ),
-                                center = Offset(glowCenterX, size.height * 0.92f),
-                                radius = slotWidth * 0.88f
-                            ),
-                            center = Offset(glowCenterX, size.height * 0.92f),
-                            radius = slotWidth * 0.88f
-                        )
-                    }
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 val slotWidthDp = maxWidth / destinations.size
 
-                // Sliding tactile glass indicator pill behind the active destination
-                Box(
+                // Crisp monochrome sliding active indicator pill with hairline rim
+                Surface(
                     modifier = Modifier
                         .offset {
                             IntOffset(
@@ -419,17 +384,11 @@ private fun FloatingGlassNavDock(
                             )
                         }
                         .width(slotWidthDp)
-                        .height(54.dp)
-                        .clip(pillShape)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    colors.studioAccentContainer.copy(alpha = if (isDark) 0.92f else 0.96f),
-                                    colors.studioAccentContainer.copy(alpha = if (isDark) 0.58f else 0.72f)
-                                )
-                            )
-                        )
-                )
+                        .height(52.dp),
+                    shape = pillShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, colors.hairline)
+                ) {}
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -439,7 +398,7 @@ private fun FloatingGlassNavDock(
                         val selected = dest == currentDestination
                         val interactionSource = remember { MutableInteractionSource() }
                         val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.09f else 0.96f,
+                            targetValue = if (selected) 1.06f else 0.96f,
                             animationSpec = if (uiPrefs.smoothAnimations) {
                                 spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -450,13 +409,13 @@ private fun FloatingGlassNavDock(
                             },
                             label = "dockIconScale_${dest.route}"
                         )
-                        val contentColor by animateColorAsState(
+                        val iconTint by animateColorAsState(
                             targetValue = if (selected) {
                                 colors.studioAccent
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            animationSpec = tween(if (uiPrefs.smoothAnimations) 160 else 0),
+                            animationSpec = tween(if (uiPrefs.smoothAnimations) 150 else 0),
                             label = "dockColor_${dest.route}"
                         )
                         val labelColor by animateColorAsState(
@@ -465,16 +424,16 @@ private fun FloatingGlassNavDock(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            animationSpec = tween(if (uiPrefs.smoothAnimations) 160 else 0),
+                            animationSpec = tween(if (uiPrefs.smoothAnimations) 150 else 0),
                             label = "dockLabelColor_${dest.route}"
                         )
 
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(54.dp)
+                                .height(52.dp)
                                 .clip(pillShape)
-                                .pressScale(interactionSource, pressedScale = 0.94f)
+                                .pressScale(interactionSource, pressedScale = 0.95f)
                                 .semantics { this.selected = selected }
                                 .clickable(
                                     interactionSource = interactionSource,
@@ -489,9 +448,9 @@ private fun FloatingGlassNavDock(
                             Icon(
                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                 contentDescription = dest.label,
-                                tint = contentColor,
+                                tint = iconTint,
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(21.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale

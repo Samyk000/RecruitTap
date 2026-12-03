@@ -59,14 +59,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChipDefaults
 import com.example.audio.formatDurationClock
 import com.example.data.MeetingEntity
 import com.example.data.MeetingProcessingState
+import com.example.ui.components.ArchiveTapeIsoFigure
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.pressScale
 import com.example.ui.theme.RecruitTapeTokens
+import com.example.ui.theme.TelemetryMonoFamily
 import com.example.ui.viewmodel.MeetingsViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -144,35 +150,68 @@ fun MeetingsScreen(
                     onValueChange = viewModel::updateSearchQuery,
                     placeholder = { Text("Search recordings…") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(12.dp),
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("meetings_search_input")
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    selectedLabelColor = MaterialTheme.colorScheme.onBackground,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val chipBorderSelected = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = true,
+                    borderColor = RecruitTapeTokens.colors.hairline,
+                    selectedBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+                    borderWidth = 1.dp,
+                    selectedBorderWidth = 1.dp
+                )
+                val chipBorderIdle = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = false,
+                    borderColor = RecruitTapeTokens.colors.hairline,
+                    selectedBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+                    borderWidth = 1.dp,
+                    selectedBorderWidth = 1.dp
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = filterMode == "ALL",
                         onClick = { filterMode = "ALL" },
-                        label = { Text("All (${meetings.size})") }
+                        colors = chipColors,
+                        border = if (filterMode == "ALL") chipBorderSelected else chipBorderIdle,
+                        label = { Text("All (${meetings.size})", maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = filterMode == "SUMMARIZED",
                         onClick = { filterMode = "SUMMARIZED" },
-                        label = { Text("Summarized") }
+                        colors = chipColors,
+                        border = if (filterMode == "SUMMARIZED") chipBorderSelected else chipBorderIdle,
+                        label = { Text("Summarized", maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = filterMode == "READY",
                         onClick = { filterMode = "READY" },
-                        label = { Text("Transcribed") }
+                        colors = chipColors,
+                        border = if (filterMode == "READY") chipBorderSelected else chipBorderIdle,
+                        label = { Text("Transcribed", maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = filterMode == "UNPROCESSED",
                         onClick = { filterMode = "UNPROCESSED" },
-                        label = { Text("Recorded") }
+                        colors = chipColors,
+                        border = if (filterMode == "UNPROCESSED") chipBorderSelected else chipBorderIdle,
+                        label = { Text("Recorded", maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -181,25 +220,56 @@ fun MeetingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     EditorialCard {
-                        Icon(
-                            imageVector = Icons.Outlined.MicNone,
-                            contentDescription = null,
-                            tint = RecruitTapeTokens.colors.studioAccent,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
+                        if (meetings.isEmpty()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(172.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.background,
+                                border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    ArchiveTapeIsoFigure(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = 12.dp)
+                                    )
+                                    Text(
+                                        text = "ARCHIVE TAPE · TOUCH & TILT",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = TelemetryMonoFamily
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.MicNone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
                         Text(
                             text = if (meetings.isEmpty()) "No recordings yet" else "No matching meetings",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (meetings.isEmpty()) {
-                                "Tap Record to capture your next team or hiring call. Your audio, transcripts, and structured summaries stay local on your phone."
+                                "Tap Record to capture your next team or hiring call. Your audio, transcripts, and structured summaries stay private on your device."
                             } else {
                                 "Try clearing your search or choosing another filter."
                             },
@@ -210,7 +280,14 @@ fun MeetingsScreen(
                             Spacer(Modifier.height(14.dp))
                             Button(
                                 onClick = onNavigateToRecord,
-                                modifier = Modifier.testTag("empty_go_record_button")
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RecruitTapeTokens.colors.studioAccent,
+                                    contentColor = RecruitTapeTokens.colors.onStudioAccent
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("empty_go_record_button")
                             ) {
                                 Text("Start a Recording")
                             }
@@ -350,28 +427,20 @@ private fun MeetingArchiveCard(
     }
 
     val cardInteraction = remember { MutableInteractionSource() }
-    val isDark = RecruitTapeTokens.prefs.isDarkTheme
     val colors = RecruitTapeTokens.colors
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .pressScale(cardInteraction, pressedScale = 0.98f)
+            .pressScale(cardInteraction, pressedScale = 0.985f)
             .testTag("meeting_card_${meeting.id}"),
         shape = MaterialTheme.shapes.medium,
-        color = when {
-            isSelected -> MaterialTheme.colorScheme.primaryContainer
-            isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-            else -> MaterialTheme.colorScheme.surface
-        },
-        border = if (isSelected) {
-            BorderStroke(1.5.dp, colors.studioAccent)
-        } else {
-            BorderStroke(
-                width = 1.dp,
-                brush = Brush.verticalGradient(listOf(colors.glassBorderTop, colors.glassBorderBottom))
-            )
-        },
-        shadowElevation = if (isDark) 0.dp else 2.dp,
+        color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            width = if (isSelected) 1.25.dp else 1.dp,
+            color = if (isSelected) colors.studioAccent else colors.hairline
+        ),
+        shadowElevation = 0.dp,
         interactionSource = cardInteraction,
         onClick = onClick
     ) {
@@ -382,14 +451,14 @@ private fun MeetingArchiveCard(
                 .padding(start = 10.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Subtle left-edge status accent rail for instant visual scanning
+            // Crisp left-edge status indicator hairline rail
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
+                    .width(3.dp)
                     .fillMaxHeight()
                     .padding(vertical = 2.dp)
                     .clip(RoundedCornerShape(99.dp))
-                    .background(statusFg.copy(alpha = if (isSelected) 0.95f else 0.72f))
+                    .background(statusFg.copy(alpha = if (isSelected) 0.95f else 0.75f))
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
