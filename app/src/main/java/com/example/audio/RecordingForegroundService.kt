@@ -73,6 +73,8 @@ class RecordingForegroundService : Service() {
     private var activeVad: EnergyZcrVad? = null
     private var currentElapsedMs: Long = 0L
     private val liveEntryIdGen = AtomicLong(1L)
+    @Volatile
+    private var lastCloudPartialElapsedMs: Long = 0L
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile
@@ -557,9 +559,10 @@ class RecordingForegroundService : Service() {
                 if (liveTranscriptEnabled.get()) {
                     if (analysis.isSpeech) {
                         if (liveSpeechBuf.size == 0) {
-                            chunkStartMs = (elapsedMs - 300L).coerceAtLeast(0L)
+                            chunkStartMs = (elapsedMs - 260L).coerceAtLeast(0L)
                             liveSpeechBuf.appendAll(preRollBuf.snapshot())
-                            lastPartialSentElapsedMs = elapsedMs
+                            // Prime timestamp so first partial triggers immediately once ~300ms of speech arrives
+                            lastPartialSentElapsedMs = (elapsedMs - 260L).coerceAtLeast(0L)
                         }
                         liveSpeechBuf.append(resampled)
                         speechInChunkMs += frameDurationMs
@@ -572,9 +575,9 @@ class RecordingForegroundService : Service() {
                         }
                     }
 
-                    val reachedNaturalPause = speechInChunkMs >= 450L && trailingSilenceMs >= 720L
-                    val reachedMaxChunk = speechInChunkMs >= 6_500L
-                    if ((reachedNaturalPause || reachedMaxChunk) && liveSpeechBuf.size >= 8_000) {
+                    val reachedNaturalPause = speechInChunkMs >= 360L && trailingSilenceMs >= 480L
+                    val reachedMaxChunk = speechInChunkMs >= 4_500L
+                    if ((reachedNaturalPause || reachedMaxChunk) && liveSpeechBuf.size >= 6_400) {
                         val pcmCopy = liveSpeechBuf.toShortArrayAndReset()
                         val ts = chunkStartMs
                         speechInChunkMs = 0L
@@ -583,10 +586,10 @@ class RecordingForegroundService : Service() {
                         liveFinalChannel.trySend(
                             LiveChunk(timestampMs = ts, pcm16kSamples = pcmCopy, isFinal = true)
                         )
-                    } else if (liveSpeechBuf.size >= 8_000 &&
-                        speechInChunkMs >= 350L &&
-                        trailingSilenceMs < 550L &&
-                        elapsedMs - lastPartialSentElapsedMs >= 650L
+                    } else if (liveSpeechBuf.size >= 4_800 &&
+                        speechInChunkMs >= 220L &&
+                        trailingSilenceMs < 420L &&
+                        elapsedMs - lastPartialSentElapsedMs >= 320L
                     ) {
                         lastPartialSentElapsedMs = elapsedMs
                         livePartialChannel.trySend(
@@ -596,7 +599,7 @@ class RecordingForegroundService : Service() {
                                 isFinal = false
                             )
                         )
-                    } else if (liveSpeechBuf.size > 0 && trailingSilenceMs >= 1_100L && speechInChunkMs < 450L) {
+                    } else if (liveSpeechBuf.size > 0 && trailingSilenceMs >= 950L && speechInChunkMs < 360L) {
                         // Drop brief ambient clicks/coughs
                         liveSpeechBuf.reset()
                         speechInChunkMs = 0L
@@ -933,8 +936,14 @@ class RecordingForegroundService : Service() {
                         container.localBridge.transcribeWavFile(wavFile.absolutePath).getOrNull()
                 }
             } else {
-                // For cloud STT, only send finalized utterances to save bandwidth/cost unless needed
-                if (!chunk.isFinal) return
+                // For cloud STT, stream throttled partials (~1.4s cadence) once >=0.9s of speech is buffered
+                if (!chunk.isFinal) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (chunk.pcm16kSamples.size < 14_400 || (now - lastCloudPartialElapsedMs) < 1_400L) {
+                        return
+                    }
+                    lastCloudPartialElapsedMs = now
+                }
                 container.byoApiClient.transcribeWavSegment(
                     baseUrl = sttBaseUrl,
                     modelId = sttModelId,

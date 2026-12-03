@@ -158,8 +158,9 @@ fun MeetingsScreen(
                 )
 
                 val chipColors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    selectedLabelColor = MaterialTheme.colorScheme.onBackground,
+                    selectedContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+                    selectedLabelColor = RecruitTapeTokens.colors.studioAccent,
+                    selectedLeadingIconColor = RecruitTapeTokens.colors.studioAccent,
                     containerColor = MaterialTheme.colorScheme.surface,
                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -167,7 +168,7 @@ fun MeetingsScreen(
                     enabled = true,
                     selected = true,
                     borderColor = RecruitTapeTokens.colors.hairline,
-                    selectedBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+                    selectedBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.50f),
                     borderWidth = 1.dp,
                     selectedBorderWidth = 1.dp
                 )
@@ -175,7 +176,7 @@ fun MeetingsScreen(
                     enabled = true,
                     selected = false,
                     borderColor = RecruitTapeTokens.colors.hairline,
-                    selectedBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+                    selectedBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.50f),
                     borderWidth = 1.dp,
                     selectedBorderWidth = 1.dp
                 )

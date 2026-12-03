@@ -91,7 +91,7 @@ abstract class AppDatabase : RoomDatabase() {
 
 object SummaryTemplateSeeder {
     const val AUTO_SMART_TEMPLATE_ID = "auto_smart"
-    const val AUTO_SMART_TITLE = "Smart Auto"
+    const val AUTO_SMART_TITLE = "No Template"
     const val DEFAULT_TEMPLATE_ID = AUTO_SMART_TEMPLATE_ID
 
     fun builtInTemplates(): List<SummaryTemplateEntity> = listOf(

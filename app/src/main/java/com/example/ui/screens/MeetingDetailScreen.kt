@@ -408,9 +408,9 @@ fun MeetingDetailScreen(
 
         // Segmented Switcher: Transcript | Summary
         val detailSegColors = SegmentedButtonDefaults.colors(
-            activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            activeContentColor = MaterialTheme.colorScheme.onBackground,
-            activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+            activeContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+            activeContentColor = RecruitTapeTokens.colors.studioAccent,
+            activeBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f),
             inactiveContainerColor = MaterialTheme.colorScheme.surface,
             inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             inactiveBorderColor = RecruitTapeTokens.colors.hairline
@@ -668,6 +668,16 @@ private fun TranscriptTabContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (detail.isProcessing && detail.isLocalProcessing) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Running locally on device — phone may slow down briefly.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("transcript_local_slowdown_notice")
+                    )
+                }
 
                 if (!meeting.errorMessage.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
@@ -937,10 +947,10 @@ private fun SummaryTabContent(
             }
         }
 
-        // Smart Auto Summary Control Card (with optional collapsible Templates drawer)
+        // No Template Summary Control Card (with optional collapsible Templates drawer)
         item {
-            val isSmartAuto = selectedTemplateId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID || activeTemplate == null
-            var templatesExpanded by rememberSaveable { mutableStateOf(!isSmartAuto) }
+            val isNoTemplate = selectedTemplateId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID || activeTemplate == null
+            var templatesExpanded by rememberSaveable { mutableStateOf(!isNoTemplate) }
 
             EditorialCard {
                 Row(
@@ -959,7 +969,7 @@ private fun SummaryTabContent(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = if (isSmartAuto) Icons.Default.AutoAwesome else Icons.Outlined.Description,
+                                    imageVector = if (isNoTemplate) Icons.Default.AutoAwesome else Icons.Outlined.Description,
                                     contentDescription = null,
                                     tint = RecruitTapeTokens.colors.studioAccent,
                                     modifier = Modifier.size(18.dp)
@@ -969,14 +979,14 @@ private fun SummaryTabContent(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = if (isSmartAuto) "Smart Auto Summary" else activeTemplate!!.title,
+                                text = if (isNoTemplate) "No Template" else activeTemplate!!.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isSmartAuto) "No template needed" else "Template active",
+                                text = if (isNoTemplate) "Natural conversation summary" else "Template active",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = RecruitTapeTokens.colors.studioAccent
                             )
@@ -987,14 +997,14 @@ private fun SummaryTabContent(
                     val toggleInteraction = remember { MutableInteractionSource() }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (templatesExpanded || !isSmartAuto) {
+                        color = if (templatesExpanded || !isNoTemplate) {
                             RecruitTapeTokens.colors.studioAccentContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceVariant
                         },
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (templatesExpanded || !isSmartAuto) {
+                            color = if (templatesExpanded || !isNoTemplate) {
                                 RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.5f)
                             } else {
                                 RecruitTapeTokens.colors.hairlineStrong
@@ -1015,7 +1025,7 @@ private fun SummaryTabContent(
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
                                 contentDescription = null,
-                                tint = if (templatesExpanded || !isSmartAuto) {
+                                tint = if (templatesExpanded || !isNoTemplate) {
                                     RecruitTapeTokens.colors.studioAccent
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -1025,7 +1035,7 @@ private fun SummaryTabContent(
                             Text(
                                 text = if (templatesExpanded) "Hide Templates" else "Templates",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (templatesExpanded || !isSmartAuto) {
+                                color = if (templatesExpanded || !isNoTemplate) {
                                     RecruitTapeTokens.colors.studioAccent
                                 } else {
                                     MaterialTheme.colorScheme.onBackground
@@ -1037,8 +1047,8 @@ private fun SummaryTabContent(
 
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = if (isSmartAuto) {
-                        "Automatically organizes what each speaker discussed, identifies the Hiring Manager answering questions, and pairs every Q&A with tappable timestamps."
+                    text = if (isNoTemplate) {
+                        "No Template means the AI will give the summary of the conversation."
                     } else {
                         activeTemplate!!.description
                     },
@@ -1079,9 +1089,9 @@ private fun SummaryTabContent(
                             }
                         }
 
-                        // Smart Auto chip + all built-in/custom templates in a clean 2-column grid
+                        // No Template chip + all built-in/custom templates in a clean 2-column grid
                         val modeOptions = buildList<Pair<String, String>> {
-                            add(SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID to "Smart Auto")
+                            add(SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID to "No Template")
                             templates.forEach { add(it.id to it.title) }
                         }
                         Column(
@@ -1095,7 +1105,7 @@ private fun SummaryTabContent(
                                 ) {
                                     rowItems.forEach { (optionId, optionTitle) ->
                                         val isSelected = optionId == selectedTemplateId ||
-                                            (optionId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID && isSmartAuto)
+                                            (optionId == SummaryTemplateSeeder.AUTO_SMART_TEMPLATE_ID && isNoTemplate)
                                         val interaction = remember { MutableInteractionSource() }
                                         Surface(
                                             modifier = Modifier
@@ -1245,8 +1255,23 @@ private fun SummaryTabContent(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                if (detail.isLocalSummarizing) {
+                                    Text(
+                                        text = "Local AI running · phone may slow briefly",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("summary_local_slowdown_notice")
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
                                 TextButton(
                                     onClick = onCancelSummary,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -1277,9 +1302,8 @@ private fun SummaryTabContent(
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             val btnText = when {
-                                detail.summary == null && isSmartAuto -> "Generate Smart Summary"
                                 detail.summary == null -> "Generate Summary"
-                                isSmartAuto -> "Regenerate Smart Summary"
+                                isNoTemplate -> "Regenerate Summary"
                                 else -> "Regenerate with Template"
                             }
                             Text(btnText)

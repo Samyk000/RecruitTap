@@ -29,6 +29,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1539,6 +1540,7 @@ fun FloatingProcessingTopPill(
     val actionWord = if (task.isSummarizing) "Summarizing" else "Transcribing"
     val pillLabel = if (pctLabel != null) "$actionWord · $pctLabel" else "$actionWord…"
 
+    val pillHeight = if (task.isLocalProcessing) 44.dp else 36.dp
     Box(
         modifier = modifier
             .height(48.dp)
@@ -1560,13 +1562,13 @@ fun FloatingProcessingTopPill(
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, colors.hairlineStrong),
+            border = BorderStroke(1.dp, colors.studioAccent.copy(alpha = 0.35f)),
             shadowElevation = if (isDark) 8.dp else 4.dp
         ) {
             Row(
                 modifier = Modifier
-                    .height(36.dp)
-                    .padding(start = 10.dp, end = 8.dp),
+                    .height(pillHeight)
+                    .padding(start = 11.dp, end = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1602,17 +1604,31 @@ fun FloatingProcessingTopPill(
                     )
                 }
 
-                Text(
-                    text = pillLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = TelemetryMonoFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = pillLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = TelemetryMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (task.isLocalProcessing) {
+                        Text(
+                            text = "Local AI · Phone may slow briefly",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Normal
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("floating_pill_local_slowdown_notice")
+                        )
+                    }
+                }
 
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

@@ -335,8 +335,8 @@ class MeetingSummaryEngine(
 
                 chunks.forEachIndexed { idx, chunkText ->
                     val chunkSystem = """
-                        Extract key discussion points by speaker, questions asked by the team, and answers given (especially by the Hiring Manager, who answers questions), plus decisions and action items.
-                        Keep speaker names and inline [MM:SS] timestamps. Stay strictly faithful to what was spoken. Output concise Markdown bullets only.
+                        Extract the key discussion points, context, questions and answers, decisions, and action items from this part of the conversation.
+                        Keep speaker names and inline [MM:SS] timestamps when helpful. Stay strictly faithful to what was spoken. Output concise Markdown bullets only.
                     """.trimIndent()
                     val chunkUser = "Recording: ${meeting.title} ($durationLabel · Part ${idx + 1}/${chunks.size})\n$speakerRoster\n\n$chunkText"
 
@@ -764,9 +764,8 @@ class MeetingSummaryEngine(
 
     /**
      * Compact, high-signal system prompts:
-     * - When [template] is null (Smart Auto mode): produces a natural, section-wise conversation
-     *   summary with speaker attribution and automatic Hiring Manager Q&A role detection
-     *   (the Hiring Manager is the speaker who answers the team's questions).
+     * - When [template] is null (No Template mode): summarizes the conversation naturally and cleanly
+     *   in whatever organized structure best fits what was discussed—no fixed template headings.
      * - When an optional [template] is chosen: follows its exact headings & focus tightly.
      */
     private fun buildSummarySystemPrompt(
@@ -776,28 +775,19 @@ class MeetingSummaryEngine(
         val bookmarkRule = if (hasBookmarks) {
             "Highlight BOOKMARKED MOMENTS with their [MM:SS] timestamps."
         } else {
-            "Cite inline [MM:SS] timestamps on key points, Q&A, and next steps."
+            "Cite inline [MM:SS] timestamps on key moments, decisions, and next steps where helpful."
         }
 
         if (template == null) {
             return """
-                You are an expert conversation analyst. Summarize the transcript clearly and naturally into clean, scannable Markdown sections—no rigid template fluff.
-                Speaker Role Intelligence:
-                - Identify who is speaking and what each speaker contributed.
-                - In hiring or intake conversations, the **Hiring Manager** is the speaker who consistently answers questions and clarifies requirements while others ask questions or follow-ups. Identify them clearly (e.g., **Hiring Manager** or their name if labeled).
-                Structure your Markdown cleanly using natural ## headings that fit the conversation:
-                ## Conversation Summary
-                2–3 crisp sentences summarizing what the call was about and its main outcome.
-                ## Discussion by Speaker
-                - Attribute key points, context, and decisions to each speaker (noting the **Hiring Manager** where clear).
-                ## Questions & Answers
-                - Capture every question asked by participants paired directly with the exact answer given: **Q ([Speaker]):** [question] → **A ([Hiring Manager / Speaker]):** [answer] [MM:SS].
-                - Omit this section only if no questions were asked.
-                ## Key Takeaways & Next Steps
-                - Bullet concrete requirements, decisions, owners, and follow-ups. $bookmarkRule
-                Rules:
-                - Stay 100% faithful to what was actually spoken; never invent facts or timestamps.
-                - Output clean Markdown ("## " headings and "- " bullets with **bold** labels) only — no preamble, no code fences.
+                You are a clear, thoughtful meeting and conversation summarizer.
+                Summarize the conversation naturally and accurately in an organized, easy-to-read flow that best fits what was actually discussed—do NOT force a rigid template or fixed boilerplate headings.
+                Guidelines:
+                - Choose whatever clean structure fits this conversation best (such as a brief overview followed by topic-based notes, crisp bullets, or short cohesive paragraphs).
+                - Use natural Markdown headings only when they genuinely clarify distinct topics. Never include empty or forced sections.
+                - Preserve key points, speaker attribution when relevant, decisions, questions/answers if they happened, and concrete next steps. $bookmarkRule
+                - Stay 100% faithful to what was actually spoken; never invent facts, roles, or timestamps.
+                - Output clean Markdown only—no preamble, no meta-commentary, no code fences.
             """.trimIndent()
         }
 
@@ -842,7 +832,7 @@ class MeetingSummaryEngine(
         template: SummaryTemplateEntity?,
         formattedTranscript: String
     ): String {
-        val label = template?.title ?: "Smart Auto conversation"
+        val label = template?.title ?: "conversation"
         return buildString {
             appendLine("Meeting: $meetingTitle ($durationLabel)")
             if (speakerRoster.isNotBlank()) appendLine(speakerRoster)
@@ -853,7 +843,11 @@ class MeetingSummaryEngine(
             appendLine("Transcript:")
             appendLine(formattedTranscript)
             appendLine()
-            append("Write the $label summary in clean Markdown now.")
+            if (template == null) {
+                append("Summarize this conversation clearly and naturally in clean Markdown now.")
+            } else {
+                append("Write the $label summary in clean Markdown now.")
+            }
         }
     }
 
@@ -865,7 +859,7 @@ class MeetingSummaryEngine(
         template: SummaryTemplateEntity?,
         combinedNotes: String
     ): String {
-        val label = template?.title ?: "Smart Auto conversation"
+        val label = template?.title ?: "conversation"
         return buildString {
             appendLine("Meeting: $meetingTitle ($durationLabel)")
             if (speakerRoster.isNotBlank()) appendLine(speakerRoster)
@@ -876,7 +870,11 @@ class MeetingSummaryEngine(
             appendLine("Section notes:")
             appendLine(combinedNotes)
             appendLine()
-            append("Merge and deduplicate into the final $label Markdown summary preserving speaker roles, Q&A answers, and [MM:SS] timestamps.")
+            if (template == null) {
+                append("Merge and deduplicate into a clean, natural, well-organized Markdown summary of the conversation preserving key details, speaker names, and [MM:SS] timestamps.")
+            } else {
+                append("Merge and deduplicate into the final $label Markdown summary preserving speaker attribution, key answers, and [MM:SS] timestamps.")
+            }
         }
     }
 

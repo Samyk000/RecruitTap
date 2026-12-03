@@ -560,8 +560,8 @@ private fun OnboardingUseCasePage(isPageVisible: Boolean) {
                     )
                     CompactHighlightRow(
                         icon = Icons.Outlined.AutoAwesome,
-                        title = "Smart Auto Notes",
-                        subtitle = "Section-wise takeaways with clickable timestamps that jump straight to the exact audio."
+                        title = "No Template Summary",
+                        subtitle = "The AI will give the summary of the conversation—organized naturally with tappable timestamps."
                     )
                 }
             }
@@ -589,7 +589,7 @@ private fun OnboardingAudiencePage(isPageVisible: Boolean) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "SMART HIRING INTELLIGENCE",
+                        text = "BUILT FOR EVERY MEETING",
                         style = MaterialTheme.typography.labelSmall,
                         color = RecruitTapeTokens.colors.studioAccent
                     )
@@ -599,7 +599,7 @@ private fun OnboardingAudiencePage(isPageVisible: Boolean) {
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Automatically identifies the Hiring Manager and pairs every recruiter question with their exact answer.",
+                        text = "Record team syncs, interviews, or 1:1s—get a clear, organized summary without forcing any rigid template.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -611,14 +611,14 @@ private fun OnboardingAudiencePage(isPageVisible: Boolean) {
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CompactHighlightRow(
-                        icon = Icons.Outlined.Groups,
-                        title = "Auto Hiring Manager Q&A",
-                        subtitle = "Detects who answers team questions and organizes each exchange cleanly by topic."
+                        icon = Icons.Outlined.Badge,
+                        title = "No Template Mode",
+                        subtitle = "No Template means the AI will give the summary of the conversation—custom templates stay optional anytime."
                     )
                     CompactHighlightRow(
-                        icon = Icons.Outlined.Badge,
-                        title = "No Template Required",
-                        subtitle = "Smart Auto works effortlessly out of the box—custom templates stay optional anytime."
+                        icon = Icons.Outlined.Groups,
+                        title = "Clear Speaker Attribution",
+                        subtitle = "Tracks who said what, captures key questions and answers, and keeps takeaways crisp."
                     )
                     CompactHighlightRow(
                         icon = Icons.Outlined.Lock,
@@ -653,15 +653,15 @@ private fun CompactHighlightRow(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, colors.hairline),
+                color = colors.studioAccentContainer,
+                border = BorderStroke(1.dp, colors.studioAccent.copy(alpha = 0.30f)),
                 modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = colors.studioAccent,
                         modifier = Modifier.size(19.dp)
                     )
                 }

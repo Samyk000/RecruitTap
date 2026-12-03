@@ -196,6 +196,7 @@ fun RecruitTapeShell(
                     when (dest) {
                         AppDestination.RECORD -> RecordScreen(
                             viewModel = recorderVm,
+                            modelsViewModel = modelsVm,
                             onProcessNow = { meetingId ->
                                 meetingsVm.selectMeeting(meetingId)
                                 meetingsVm.processMeeting(meetingId)
@@ -203,6 +204,9 @@ fun RecruitTapeShell(
                             },
                             onOpenArchive = {
                                 currentDestination = AppDestination.MEETINGS
+                            },
+                            onOpenSettings = {
+                                currentDestination = AppDestination.MODELS
                             }
                         )
 
@@ -249,8 +253,8 @@ fun RecruitTapeShell(
                             label = { Text(dest.label) },
                             colors = NavigationRailItemDefaults.colors(
                                 selectedIconColor = RecruitTapeTokens.colors.studioAccent,
-                                selectedTextColor = MaterialTheme.colorScheme.onBackground,
-                                indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                selectedTextColor = RecruitTapeTokens.colors.studioAccent,
+                                indicatorColor = RecruitTapeTokens.colors.studioAccentContainer,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
@@ -374,7 +378,7 @@ private fun FloatingGlassNavDock(
             ) {
                 val slotWidthDp = maxWidth / destinations.size
 
-                // Crisp monochrome sliding active indicator pill with hairline rim
+                // Crisp accent-tinted sliding active indicator pill with hairline rim
                 Surface(
                     modifier = Modifier
                         .offset {
@@ -386,8 +390,8 @@ private fun FloatingGlassNavDock(
                         .width(slotWidthDp)
                         .height(52.dp),
                     shape = pillShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, colors.hairline)
+                    color = colors.studioAccentContainer,
+                    border = BorderStroke(1.dp, colors.studioAccent.copy(alpha = 0.36f))
                 ) {}
 
                 Row(
@@ -420,7 +424,7 @@ private fun FloatingGlassNavDock(
                         )
                         val labelColor by animateColorAsState(
                             targetValue = if (selected) {
-                                MaterialTheme.colorScheme.onBackground
+                                colors.studioAccent
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },

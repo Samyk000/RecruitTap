@@ -133,6 +133,25 @@ class ModelsViewModel(
         }
     }
 
+    /**
+     * Atomically activates Local On-Device mode and selects the tapped downloaded model.
+     */
+    fun selectLocalModelAndActivate(model: LocalModelEntity) {
+        if (model.status != ModelStatus.READY && model.status != ModelStatus.LOADED) return
+        viewModelScope.launch {
+            when (model.kind) {
+                ModelKind.PARAKEET_ONNX, ModelKind.WHISPER_GGML -> {
+                    settingsRepository.setSttMode(InferenceEngineMode.LOCAL_ON_DEVICE)
+                    settingsRepository.setSelectedLocalVoiceModelId(model.id)
+                }
+                ModelKind.LLM_GGUF -> {
+                    settingsRepository.setLlmMode(InferenceEngineMode.LOCAL_ON_DEVICE)
+                    settingsRepository.setSelectedLocalLlmModelId(model.id)
+                }
+            }
+        }
+    }
+
     fun setOnboardingCompleted(completed: Boolean) {
         viewModelScope.launch {
             settingsRepository.setOnboardingCompleted(completed)

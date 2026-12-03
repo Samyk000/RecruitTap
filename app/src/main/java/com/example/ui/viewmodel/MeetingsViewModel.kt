@@ -54,8 +54,10 @@ data class MeetingDetailState(
     val summary: MeetingSummaryEntity? = null,
     val modelFit: ModelFitRecommendation? = null,
     val isProcessing: Boolean = false,
+    val isLocalProcessing: Boolean = false,
     val liveStatusMessage: String? = null,
     val isSummarizing: Boolean = false,
+    val isLocalSummarizing: Boolean = false,
     val summaryStage: SummaryStage? = null,
     val summaryStatusMessage: String? = null,
     val summaryElapsedSeconds: Int = 0,
@@ -70,6 +72,7 @@ data class ActiveBackgroundTask(
     val meetingId: Long,
     val meetingTitle: String,
     val isSummarizing: Boolean,
+    val isLocalProcessing: Boolean,
     val statusLabel: String,
     val progress: Float?,
     val etaSeconds: Int?
@@ -98,11 +101,13 @@ class MeetingsViewModel(
     val openSummaryTabNonce: StateFlow<Int> = _openSummaryTabNonce.asStateFlow()
 
     private val _processingMeetingId = MutableStateFlow<Long?>(null)
+    private val _processingIsLocal = MutableStateFlow(false)
     private val _liveStatusMessage = MutableStateFlow<String?>(null)
     private val _processingProgress = MutableStateFlow<Float?>(null)
     private var processingJob: Job? = null
 
     private val _summarizingMeetingId = MutableStateFlow<Long?>(null)
+    private val _summarizingIsLocal = MutableStateFlow(false)
     private val _summaryProgressUpdate = MutableStateFlow<SummaryProgressUpdate?>(null)
     private val _summaryNotice = MutableStateFlow<String?>(null)
     private val _summaryError = MutableStateFlow<String?>(null)
@@ -144,12 +149,17 @@ class MeetingsViewModel(
             initialValue = SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID
         )
 
-    private val processingStateFlow = combine(_processingMeetingId, _liveStatusMessage) { pId, msg ->
-        pId to msg
+    private val processingStateFlow = combine(
+        _processingMeetingId,
+        _liveStatusMessage,
+        _processingIsLocal
+    ) { pId, msg, isLocal ->
+        Triple(pId, msg, isLocal)
     }
 
     private data class SummaryUiOverlay(
         val meetingId: Long?,
+        val isLocal: Boolean,
         val progress: SummaryProgressUpdate?,
         val notice: String?,
         val error: String?
@@ -157,11 +167,12 @@ class MeetingsViewModel(
 
     private val summaryProgressFlow = combine(
         _summarizingMeetingId,
+        _summarizingIsLocal,
         _summaryProgressUpdate,
         _summaryNotice,
         _summaryError
-    ) { sId, update, notice, err ->
-        SummaryUiOverlay(sId, update, notice, err)
+    ) { sId, isLocal, update, notice, err ->
+        SummaryUiOverlay(sId, isLocal, update, notice, err)
     }
 
     private val modelContextFlow = combine(
@@ -175,19 +186,23 @@ class MeetingsViewModel(
      */
     val activeBackgroundTask: StateFlow<ActiveBackgroundTask?> = combine(
         _summarizingMeetingId,
+        _summarizingIsLocal,
         _summaryProgressUpdate,
         _processingMeetingId,
+        _processingIsLocal,
         _liveStatusMessage,
         _processingProgress,
         repository.meetings
     ) { values ->
         val sumId = values[0] as Long?
-        val sumUpdate = values[1] as SummaryProgressUpdate?
-        val procId = values[2] as Long?
-        val procMsg = values[3] as String?
-        val procProg = values[4] as Float?
+        val sumIsLocal = values[1] as Boolean
+        val sumUpdate = values[2] as SummaryProgressUpdate?
+        val procId = values[3] as Long?
+        val procIsLocal = values[4] as Boolean
+        val procMsg = values[5] as String?
+        val procProg = values[6] as Float?
         @Suppress("UNCHECKED_CAST")
-        val allMeetings = values[5] as List<MeetingEntity>
+        val allMeetings = values[7] as List<MeetingEntity>
 
         when {
             sumId != null -> {
@@ -196,6 +211,7 @@ class MeetingsViewModel(
                     meetingId = sumId,
                     meetingTitle = title,
                     isSummarizing = true,
+                    isLocalProcessing = sumIsLocal,
                     statusLabel = sumUpdate?.phaseLabel ?: "Summarizing…",
                     progress = (sumUpdate?.progress ?: 0.02f).coerceIn(0.01f, 0.99f),
                     etaSeconds = sumUpdate?.estimatedRemainingSec
@@ -207,6 +223,7 @@ class MeetingsViewModel(
                     meetingId = procId,
                     meetingTitle = title,
                     isSummarizing = false,
+                    isLocalProcessing = procIsLocal,
                     statusLabel = procMsg ?: "Transcribing…",
                     progress = procProg,
                     etaSeconds = null
@@ -239,8 +256,8 @@ class MeetingsViewModel(
                     summary = summary
                 )
             }
-            combine(coreFlow, processingStateFlow, summaryProgressFlow, modelContextFlow) { base, procPair, sumOverlay, modelCtx ->
-                val isProc = procPair.first == id
+            combine(coreFlow, processingStateFlow, summaryProgressFlow, modelContextFlow) { base, procTriple, sumOverlay, modelCtx ->
+                val isProc = procTriple.first == id
                 val isSum = sumOverlay.meetingId == id
                 val update = if (isSum) sumOverlay.progress else null
                 val (settings, allModels) = modelCtx
@@ -255,8 +272,10 @@ class MeetingsViewModel(
                 base.copy(
                     modelFit = modelFit,
                     isProcessing = isProc,
-                    liveStatusMessage = if (isProc) procPair.second else base.meeting?.processingMessage,
+                    isLocalProcessing = isProc && procTriple.third,
+                    liveStatusMessage = if (isProc) procTriple.second else base.meeting?.processingMessage,
                     isSummarizing = isSum,
+                    isLocalSummarizing = isSum && sumOverlay.isLocal,
                     summaryStage = update?.stage,
                     summaryStatusMessage = update?.phaseLabel,
                     summaryElapsedSeconds = update?.elapsedSec ?: 0,
@@ -306,6 +325,8 @@ class MeetingsViewModel(
         _liveStatusMessage.value = "Preparing transcription…"
         _processingProgress.value = 0.04f
         processingJob = viewModelScope.launch {
+            val currentSettings = settingsRepository.getCurrentSettings()
+            _processingIsLocal.value = currentSettings.sttMode == InferenceEngineMode.LOCAL_ON_DEVICE
             val meetingTitle = runCatching { repository.getMeetingById(meetingId)?.title }.getOrNull() ?: "Meeting"
             notificationHelper.showProgress(
                 meetingId = meetingId,
@@ -335,7 +356,7 @@ class MeetingsViewModel(
                         meetingId = meetingId,
                         meetingTitle = meetingTitle,
                         headline = "Transcript ready",
-                        detail = "Tap to view speakers and generate your Smart Auto summary.",
+                        detail = "Tap to view speakers and generate a summary.",
                         openSummaryTab = false
                     )
                 } else {
@@ -346,6 +367,7 @@ class MeetingsViewModel(
                 throw ce
             } finally {
                 _processingMeetingId.value = null
+                _processingIsLocal.value = false
                 _liveStatusMessage.value = null
                 _processingProgress.value = null
             }
@@ -355,6 +377,7 @@ class MeetingsViewModel(
     fun cancelProcessing() {
         processingJob?.cancel()
         processingJob = null
+        _processingIsLocal.value = false
         notificationHelper.dismissProgress()
     }
 
@@ -372,6 +395,8 @@ class MeetingsViewModel(
             estimatedRemainingSec = null
         )
         summarizingJob = viewModelScope.launch {
+            val currentSettings = settingsRepository.getCurrentSettings()
+            _summarizingIsLocal.value = currentSettings.llmMode == InferenceEngineMode.LOCAL_ON_DEVICE
             val meetingTitle = runCatching { repository.getMeetingById(meetingId)?.title }.getOrNull() ?: "Meeting"
             notificationHelper.showProgress(
                 meetingId = meetingId,
@@ -418,6 +443,7 @@ class MeetingsViewModel(
             } finally {
                 if (_summarizingMeetingId.value == meetingId) {
                     _summarizingMeetingId.value = null
+                    _summarizingIsLocal.value = false
                     _summaryProgressUpdate.value = null
                 }
             }
@@ -430,6 +456,7 @@ class MeetingsViewModel(
         summarizingJob?.cancel()
         summarizingJob = null
         _summarizingMeetingId.value = null
+        _summarizingIsLocal.value = false
         _summaryProgressUpdate.value = null
         _summaryError.value = null
         notificationHelper.dismissProgress()

@@ -102,6 +102,16 @@ private fun resolveAccentSpec(accentColor: AppAccentColor, isDark: Boolean): Acc
         } else {
             AccentSpec(AmberSparkLight, AmberSparkLightContainer, CottonWhite, AmberAuroraB, AmberAuroraC)
         }
+        AppAccentColor.ROYAL_VIOLET -> if (isDark) {
+            AccentSpec(RoyalVioletDark, RoyalVioletDarkContainer, CottonWhite, VioletAuroraB, VioletAuroraC)
+        } else {
+            AccentSpec(RoyalVioletLight, RoyalVioletLightContainer, CottonWhite, VioletAuroraB, VioletAuroraC)
+        }
+        AppAccentColor.TEAL_CYAN -> if (isDark) {
+            AccentSpec(TealCyanDark, TealCyanDarkContainer, ObsidianCanvas, TealAuroraB, TealAuroraC)
+        } else {
+            AccentSpec(TealCyanLight, TealCyanLightContainer, CottonWhite, TealAuroraB, TealAuroraC)
+        }
     }
 
 private val EditorialShapes = Shapes(

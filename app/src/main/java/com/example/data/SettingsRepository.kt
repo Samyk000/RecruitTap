@@ -39,10 +39,12 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class AppAccentColor(val label: String) {
-    STUDIO_RED("Crimson Glow"),
-    LIME_GREEN("Electric Lime"),
-    SMOKY_BLUE("Cobalt Pulse"),
-    SUBTLE_ORANGE("Amber Spark")
+    STUDIO_RED("Crimson"),
+    SMOKY_BLUE("Cobalt"),
+    LIME_GREEN("Emerald"),
+    SUBTLE_ORANGE("Amber"),
+    ROYAL_VIOLET("Violet"),
+    TEAL_CYAN("Teal")
 }
 
 enum class ReadingTextScale(val label: String, val scaleFactor: Float) {

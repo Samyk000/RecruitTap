@@ -271,9 +271,9 @@ fun ModelsScreen(
         val haptic = LocalHapticFeedback.current
         val uiPrefs = RecruitTapeTokens.prefs
         val settingsSegColors = SegmentedButtonDefaults.colors(
-            activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            activeContentColor = MaterialTheme.colorScheme.onBackground,
-            activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+            activeContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+            activeContentColor = RecruitTapeTokens.colors.studioAccent,
+            activeBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f),
             inactiveContainerColor = MaterialTheme.colorScheme.surface,
             inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             inactiveBorderColor = RecruitTapeTokens.colors.hairline
@@ -693,11 +693,20 @@ private fun EngineSelectionCard(
         )
 
         Spacer(Modifier.height(12.dp))
+        val engineSegColors = SegmentedButtonDefaults.colors(
+            activeContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+            activeContentColor = RecruitTapeTokens.colors.studioAccent,
+            activeBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f),
+            inactiveContainerColor = MaterialTheme.colorScheme.surface,
+            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            inactiveBorderColor = RecruitTapeTokens.colors.hairline
+        )
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = mode == InferenceEngineMode.LOCAL_ON_DEVICE,
                 onClick = { onModeSelected(InferenceEngineMode.LOCAL_ON_DEVICE) },
                 shape = SegmentedButtonDefaults.itemShape(0, 2),
+                colors = engineSegColors,
                 icon = {
                     Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
                 },
@@ -709,6 +718,7 @@ private fun EngineSelectionCard(
                 selected = mode == InferenceEngineMode.BYO_ENDPOINT,
                 onClick = { onModeSelected(InferenceEngineMode.BYO_ENDPOINT) },
                 shape = SegmentedButtonDefaults.itemShape(1, 2),
+                colors = engineSegColors,
                 icon = {
                     Icon(Icons.Outlined.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
                 },
@@ -1352,9 +1362,9 @@ private fun AppearanceTab(
     }
 
     val appearanceSegColors = SegmentedButtonDefaults.colors(
-        activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-        activeContentColor = MaterialTheme.colorScheme.onBackground,
-        activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+        activeContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+        activeContentColor = RecruitTapeTokens.colors.studioAccent,
+        activeBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f),
         inactiveContainerColor = MaterialTheme.colorScheme.surface,
         inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         inactiveBorderColor = RecruitTapeTokens.colors.hairline
@@ -1372,7 +1382,7 @@ private fun AppearanceTab(
                     Icon(
                         imageVector = if (uiPrefs.isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = RecruitTapeTokens.colors.studioAccent,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -1412,7 +1422,7 @@ private fun AppearanceTab(
             }
         }
 
-        // 2. Full-App Accent Signal Picker (Restrained Monochrome Accent Pops)
+        // 2. Full-App Accent Color Picker (6 Curated Colors · 3 in a Row)
         item {
             EditorialCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1423,18 +1433,18 @@ private fun AppearanceTab(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(text = "Accent Signal", style = MaterialTheme.typography.titleMedium)
+                    Text(text = "Accent Color", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Tints live recording signals, active indicators, progress bars, and primary actions while keeping surfaces crisp monochrome.",
+                    text = "Personalizes navigation highlights, switches, filters, progress bars, and primary actions across the app.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AppAccentColor.entries.chunked(2).forEach { rowItems ->
+                    AppAccentColor.entries.chunked(3).forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1447,20 +1457,25 @@ private fun AppearanceTab(
                                     animationSpec = tween(if (uiPrefs.smoothAnimations) 200 else 0),
                                     label = "accentSwatchBorder"
                                 )
+                                val tileBgColor by animateColorAsState(
+                                    targetValue = if (isSelected) {
+                                        RecruitTapeTokens.colors.studioAccentContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    animationSpec = tween(if (uiPrefs.smoothAnimations) 200 else 0),
+                                    label = "accentSwatchBg"
+                                )
                                 val interaction = remember { MutableInteractionSource() }
 
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(60.dp)
+                                        .height(70.dp)
                                         .pressScale(interaction)
                                         .testTag("accent_swatch_${accent.name.lowercase()}"),
-                                    shape = MaterialTheme.shapes.small,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.background
-                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = tileBgColor,
                                     border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
                                     interactionSource = interaction,
                                     onClick = {
@@ -1468,12 +1483,12 @@ private fun AppearanceTab(
                                         onSelectAccentColor(accent)
                                     }
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -1491,12 +1506,13 @@ private fun AppearanceTab(
                                                 )
                                             }
                                         }
+                                        Spacer(Modifier.height(6.dp))
                                         Text(
                                             text = accent.label,
-                                            style = MaterialTheme.typography.labelLarge.copy(
+                                            style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                                             ),
-                                            color = MaterialTheme.colorScheme.onBackground,
+                                            color = if (isSelected) swatchColor else MaterialTheme.colorScheme.onBackground,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1538,6 +1554,7 @@ private fun AppearanceTab(
                                 onSelectReadingScale(scale)
                             },
                             shape = SegmentedButtonDefaults.itemShape(idx, ReadingTextScale.entries.size),
+                            colors = appearanceSegColors,
                             modifier = Modifier.testTag("text_scale_${scale.name.lowercase()}")
                         ) {
                             Text(scale.label, maxLines = 1)

@@ -48,7 +48,9 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
@@ -102,22 +104,28 @@ import com.example.audio.RecordingPhase
 import com.example.audio.RecordingStateHolder
 import com.example.audio.formatDurationClock
 import com.example.data.AudioCaptureMode
+import com.example.data.InferenceEngineMode
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.InlineStatusBanner
+import com.example.ui.components.QuickModelSwitcherSheet
 import com.example.ui.components.RollingClockText
 import com.example.ui.components.SiriLiquidGlassOrb
+import com.example.ui.components.pressScale
 import com.example.ui.theme.RecruitTapeTokens
 import com.example.ui.theme.TelemetryMonoFamily
+import com.example.ui.viewmodel.ModelsViewModel
 import com.example.ui.viewmodel.RecorderViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecordScreen(
     viewModel: RecorderViewModel,
+    modelsViewModel: ModelsViewModel,
     onProcessNow: (Long) -> Unit,
     onOpenArchive: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -132,10 +140,12 @@ fun RecordScreen(
 
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allModels by modelsViewModel.models.collectAsStateWithLifecycle()
 
     var permissionDeniedNote by remember { mutableStateOf<String?>(null) }
     var archivedToastMessage by remember { mutableStateOf<String?>(null) }
     var showCancelConfirmDialog by remember { mutableStateOf(false) }
+    var showModelSwitcherSheet by remember { mutableStateOf(false) }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -346,6 +356,45 @@ fun RecordScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                },
+                trailing = {
+                    val usingCloud = settings.llmMode == InferenceEngineMode.BYO_ENDPOINT ||
+                        settings.sttMode == InferenceEngineMode.BYO_ENDPOINT
+                    val switcherInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressScale(switcherInteraction, pressedScale = 0.92f)
+                            .clickable(
+                                interactionSource = switcherInteraction,
+                                indication = null,
+                                onClick = {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    showModelSwitcherSheet = true
+                                }
+                            )
+                            .testTag("record_quick_model_switcher"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = RecruitTapeTokens.colors.studioAccentContainer,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.42f)
+                            )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (usingCloud) Icons.Outlined.CloudQueue else Icons.Outlined.Memory,
+                                    contentDescription = "Quick switch AI models",
+                                    tint = RecruitTapeTokens.colors.studioAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             )
 
@@ -422,9 +471,9 @@ fun RecordScreen(
                     ) {
                         // Two-Way Mobile Call & Meeting Capture Mode Switcher
                         val modeColors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            activeContentColor = MaterialTheme.colorScheme.onBackground,
-                            activeBorderColor = RecruitTapeTokens.colors.hairlineStrong,
+                            activeContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+                            activeContentColor = RecruitTapeTokens.colors.studioAccent,
+                            activeBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f),
                             inactiveContainerColor = MaterialTheme.colorScheme.surface,
                             inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             inactiveBorderColor = RecruitTapeTokens.colors.hairline
@@ -666,6 +715,19 @@ fun RecordScreen(
             }
         }
     }
+
+    if (showModelSwitcherSheet) {
+        QuickModelSwitcherSheet(
+            settings = settings,
+            allModels = allModels,
+            onSelectLocalVoice = { model -> modelsViewModel.selectLocalModelAndActivate(model) },
+            onSelectCloudVoice = { modelsViewModel.setSttMode(InferenceEngineMode.BYO_ENDPOINT) },
+            onSelectLocalLlm = { model -> modelsViewModel.selectLocalModelAndActivate(model) },
+            onSelectCloudLlm = { modelsViewModel.setLlmMode(InferenceEngineMode.BYO_ENDPOINT) },
+            onOpenSettings = onOpenSettings,
+            onDismiss = { showModelSwitcherSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -688,7 +750,10 @@ private fun LiveTranscriptPanel(
 
     LaunchedEffect(committedText.length, liveDraftText.length, liveEnabled) {
         if (liveEnabled && hasAnyText) {
-            scrollState.animateScrollTo(scrollState.maxValue)
+            scrollState.animateScrollTo(
+                value = scrollState.maxValue,
+                animationSpec = tween(durationMillis = 110)
+            )
         }
     }
 
