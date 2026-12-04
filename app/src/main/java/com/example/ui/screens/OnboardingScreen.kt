@@ -1251,11 +1251,20 @@ private fun OnboardingByoConfigSheet(
                 onValueChange = { apiKey = it },
                 label = {
                     Text(
-                        if (settings.hasByoApiKey) {
-                            "API Key (Saved & Encrypted — enter to replace)"
+                        text = if (settings.hasByoApiKey) "API Key (Saved)" else "API Key",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                placeholder = {
+                    Text(
+                        text = if (settings.hasByoApiKey) {
+                            "Enter new key to replace"
                         } else {
-                            "API Key (blank for Local)"
-                        }
+                            "Paste key (optional)"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },

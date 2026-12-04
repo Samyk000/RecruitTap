@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
@@ -260,41 +261,93 @@ fun MeetingDetailScreen(
     }
 
     reassigningSegment?.let { seg ->
+        var newSpeakerDraft by remember(seg.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { reassigningSegment = null },
-            title = { Text("Change Speaker for Turn") },
+            title = { Text(if (seg.speakerKey.isBlank()) "Tag Speaker (Optional)" else "Change Speaker Tag") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "[${formatDurationClock(seg.startMs)}] \"${seg.text.take(90)}\"",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    detail.speakers.forEach { spk ->
-                        val pair = palette[spk.colorIndex % palette.size]
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.reassignSegmentSpeaker(seg.id, spk.speakerKey)
-                                    reassigningSegment = null
-                                },
-                            shape = MaterialTheme.shapes.small,
-                            color = if (seg.speakerKey == spk.speakerKey) pair.second else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, pair.first.copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                text = "${spk.displayName}${if (spk.roleTag.isNotBlank()) " · ${spk.roleTag}" else ""}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = pair.first,
-                                modifier = Modifier.padding(12.dp)
+                    if (detail.speakers.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            detail.speakers.forEach { spk ->
+                                val pair = palette[spk.colorIndex % palette.size]
+                                val isCurrent = seg.speakerKey == spk.speakerKey
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.reassignSegmentSpeaker(seg.id, spk.speakerKey)
+                                            reassigningSegment = null
+                                        },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (isCurrent) pair.second else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, pair.first.copy(alpha = 0.40f))
+                                ) {
+                                    Text(
+                                        text = "${spk.displayName}${if (spk.roleTag.isNotBlank()) " · ${spk.roleTag}" else ""}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = pair.first,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = newSpeakerDraft,
+                        onValueChange = { newSpeakerDraft = it },
+                        label = { Text("New speaker name") },
+                        placeholder = { Text("e.g. Me, Alex, Hiring Manager") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_speaker_name_input")
+                    )
+
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Me", "Hiring Manager", "Candidate").forEach { quick ->
+                            FilterChip(
+                                selected = newSpeakerDraft.equals(quick, ignoreCase = true),
+                                onClick = { newSpeakerDraft = quick },
+                                label = { Text(quick) }
                             )
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { reassigningSegment = null }) { Text("Close") }
+                TextButton(
+                    enabled = newSpeakerDraft.trim().isNotEmpty(),
+                    onClick = {
+                        viewModel.addManualSpeakerAndAssign(
+                            meetingId = meeting.id,
+                            segmentId = seg.id,
+                            displayName = newSpeakerDraft
+                        )
+                        reassigningSegment = null
+                    }
+                ) { Text("Tag") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (seg.speakerKey.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                viewModel.clearSegmentSpeaker(meeting.id, seg.id)
+                                reassigningSegment = null
+                            }
+                        ) {
+                            Text("Remove tag", color = RecruitTapeTokens.colors.removedInk)
+                        }
+                    }
+                    TextButton(onClick = { reassigningSegment = null }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -666,9 +719,11 @@ private fun TranscriptTabContent(
                     Text(
                         text = detail.liveStatusMessage
                             ?: if (detail.transcript.isEmpty()) {
-                                "Convert this recording into a timestamped transcript and automatically separate different speakers."
+                                "Convert this recording into a clean, timestamped transcript."
+                            } else if (detail.speakers.isEmpty()) {
+                                "${detail.transcript.size} segment${if (detail.transcript.size == 1) "" else "s"} ready · optionally tap any line to tag a speaker."
                             } else {
-                                "${detail.speakers.size} speaker${if (detail.speakers.size == 1) "" else "s"} detected across ${detail.transcript.size} turns."
+                                "${detail.transcript.size} segments · ${detail.speakers.size} speaker${if (detail.speakers.size == 1) "" else "s"} tagged."
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -710,13 +765,13 @@ private fun TranscriptTabContent(
                         detail.transcript.isEmpty() -> {
                             Button(
                                 onClick = onProcess,
-                                contentPadding = PaddingValues(horizontal = 22.dp),
+                                contentPadding = PaddingValues(horizontal = 24.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("process_meeting_button")
                             ) {
                                 Text(
-                                    text = "Transcribe & Separate Speakers",
+                                    text = "Transcribe Audio",
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -771,7 +826,7 @@ private fun TranscriptTabContent(
             }
         }
 
-        // Auto-Detected Speakers Directory
+        // Manually Tagged Speakers Directory (shown only when user has tagged >= 1 speaker)
         if (detail.speakers.isNotEmpty()) {
             item {
                 EditorialCard {
@@ -784,13 +839,13 @@ private fun TranscriptTabContent(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Speakers (${detail.speakers.size}) — Tap to Name",
+                            text = "Tagged Speakers (${detail.speakers.size}) — Tap to Rename",
                             style = MaterialTheme.typography.titleSmall
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Tap any speaker to give them a name (e.g. Hiring Manager, Alex). Tap a speaker chip on any turn below to reassign it.",
+                        text = "Tap any speaker to edit their name or role. Tap a line's speaker tag below to reassign or clear it.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -830,9 +885,10 @@ private fun TranscriptTabContent(
             }
         }
 
-        // Speaker-Separated Transcript Segments
+        // Clean Chronological Transcript Segments (with optional manual speaker tag)
         items(detail.transcript, key = { it.id }) { segment ->
-            val speaker = speakerMap[segment.speakerKey]
+            val hasSpeakerTag = segment.speakerKey.isNotBlank()
+            val speaker = if (hasSpeakerTag) speakerMap[segment.speakerKey] else null
             val (spkFg, spkBg) = palette[(speaker?.colorIndex ?: 0) % palette.size]
             val isPlayingNow = playback.positionMs in segment.startMs..segment.endMs
 
@@ -865,12 +921,6 @@ private fun TranscriptTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            EditorialBadge(
-                                label = speaker?.displayName ?: segment.speakerKey,
-                                contentColor = spkFg,
-                                containerColor = spkBg,
-                                modifier = Modifier.clickable { onReassignSegment(segment) }
-                            )
                             Surface(
                                 shape = MaterialTheme.shapes.extraSmall,
                                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -878,10 +928,48 @@ private fun TranscriptTabContent(
                             ) {
                                 Text(
                                     text = formatDurationClock(segment.startMs),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = TelemetryMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
+                            }
+                            if (hasSpeakerTag) {
+                                EditorialBadge(
+                                    label = speaker?.displayName?.takeIf { it.isNotBlank() } ?: segment.speakerKey,
+                                    contentColor = spkFg,
+                                    containerColor = spkBg,
+                                    modifier = Modifier.clickable { onReassignSegment(segment) }
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline),
+                                    modifier = Modifier
+                                        .clickable { onReassignSegment(segment) }
+                                        .testTag("tag_speaker_chip_${segment.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "Tag speaker",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                         IconButton(
@@ -900,7 +988,8 @@ private fun TranscriptTabContent(
                     Text(
                         text = segment.text,
                         style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (isPlayingNow) FontWeight.Medium else FontWeight.Normal
+                            fontWeight = if (isPlayingNow) FontWeight.Medium else FontWeight.Normal,
+                            lineHeight = 23.sp
                         ),
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.clickable { onSeekPlay(segment.startMs) }
@@ -1254,85 +1343,125 @@ private fun SummaryTabContent(
                         val rawProgress = detail.summaryProgress.coerceIn(0.01f, 0.99f)
                         val animatedBarProgress by animateFloatAsState(
                             targetValue = rawProgress,
-                            animationSpec = tween(durationMillis = 240),
+                            animationSpec = tween(durationMillis = 260),
                             label = "summarySyncedBarProgress"
                         )
                         val exactPercent = (animatedBarProgress * 100f).roundToInt().coerceIn(1, 99)
+                        val etaLabel = detail.summaryEtaSeconds?.takeIf { it > 0 }?.let { sec ->
+                            if (sec < 60) "~${sec}s left" else "~${sec / 60}m ${sec % 60}s left"
+                        }
 
-                        Column(
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.28f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("summary_progress_panel"),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .testTag("summary_progress_panel")
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = detail.summaryStatusMessage ?: "Reading transcript…",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = RecruitTapeTokens.colors.studioAccentContainer,
-                                    border = BorderStroke(1.dp, RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.35f)),
-                                    modifier = Modifier.testTag("summary_progress_readout")
-                                ) {
-                                    Text(
-                                        text = "$exactPercent%",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = TelemetryMonoFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = RecruitTapeTokens.colors.studioAccent,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            ShimmeringSummaryProgressBar(
-                                progress = animatedBarProgress,
-                                isIndeterminate = false,
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("summary_progress_bar")
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (detail.isLocalSummarizing) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = detail.summaryStatusMessage ?: "Reading transcript…",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val subMeta = buildString {
+                                            if (etaLabel != null) append(etaLabel)
+                                            if (detail.isLocalSummarizing) {
+                                                if (isNotEmpty()) append(" · ")
+                                                append("On-device AI")
+                                            }
+                                        }
+                                        if (subMeta.isNotEmpty()) {
+                                            Text(
+                                                text = subMeta,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("summary_local_slowdown_notice")
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = RecruitTapeTokens.colors.studioAccentContainer,
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.40f)
+                                        ),
+                                        modifier = Modifier.testTag("summary_progress_readout")
+                                    ) {
+                                        Text(
+                                            text = "$exactPercent%",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = TelemetryMonoFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = RecruitTapeTokens.colors.studioAccent,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                ShimmeringSummaryProgressBar(
+                                    progress = animatedBarProgress,
+                                    isIndeterminate = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("summary_progress_bar")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Text(
-                                        text = "Local AI running · phone may slow briefly",
+                                        text = if (detail.isLocalSummarizing) {
+                                            "Phone may slow briefly while generating"
+                                        } else {
+                                            "Formatting structured notes…"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = onCancelSummary,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("summary_local_slowdown_notice")
-                                    )
-                                } else {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                                TextButton(
-                                    onClick = onCancelSummary,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("cancel_summary_button")
-                                ) {
-                                    Text(
-                                        text = "Cancel",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                            .height(34.dp)
+                                            .testTag("cancel_summary_button")
+                                    ) {
+                                        Text(
+                                            text = "Cancel",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1364,7 +1493,7 @@ private fun SummaryTabContent(
             }
         }
 
-        // Clean complete-reveal area: quiet note while generating -> full polished Meetily-style summary card at 100%
+        // Clean complete-reveal area: compact fluid wave card stands alone while generating -> full summary card at 100%
         item(key = "summary_content_stage") {
             val smooth = RecruitTapeTokens.prefs.smoothAnimations
             AnimatedContent(
@@ -1373,39 +1502,14 @@ private fun SummaryTabContent(
                     if (!smooth) {
                         fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                     } else {
-                        fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                        fadeIn(tween(240)) togetherWith fadeOut(tween(150))
                     }
                 },
                 label = "summaryCompleteReveal"
             ) { (isSummarizing, summary, hasTranscript) ->
                 when {
                     isSummarizing -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surface.copy(
-                                alpha = if (RecruitTapeTokens.prefs.isDarkTheme) 0.56f else 0.85f
-                            ),
-                            border = BorderStroke(1.dp, RecruitTapeTokens.colors.hairline)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = RecruitTapeTokens.colors.studioAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Reading your transcript and formatting clean structured notes—your summary will appear here once ready.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        Spacer(Modifier.height(0.dp))
                     }
 
                     summary != null -> {

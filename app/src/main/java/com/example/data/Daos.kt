@@ -85,6 +85,12 @@ interface SpeakerDao {
 
     @Query("DELETE FROM speakers WHERE meetingId = :meetingId")
     suspend fun deleteForMeeting(meetingId: Long)
+
+    @Query(
+        "DELETE FROM speakers WHERE meetingId = :meetingId AND speakerKey NOT IN " +
+            "(SELECT DISTINCT speakerKey FROM transcript_segments WHERE meetingId = :meetingId AND speakerKey != '')"
+    )
+    suspend fun deleteUnusedForMeeting(meetingId: Long)
 }
 
 @Dao

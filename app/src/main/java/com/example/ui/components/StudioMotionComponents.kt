@@ -917,10 +917,9 @@ fun SiriLiquidGlassOrb(
 }
 
 /**
- * Creative Liquid-Glow Progress Capsule:
- * Renders a precision glass track with multi-stop aurora liquid fill, soft travelling specular sheen,
- * and a luminous breathing spark pearl riding smoothly along the leading tip so progress always
- * feels alive, refined, and responsive.
+ * Compact Fluid Wave Progress Track:
+ * Renders a sculpted pill track filled with a living dual-harmonic liquid wave surface,
+ * subtle specular top sheen, and a soft luminous meniscus riding proportionally to progress.
  */
 @Composable
 fun ShimmeringSummaryProgressBar(
@@ -936,163 +935,232 @@ fun ShimmeringSummaryProgressBar(
     val smooth = RecruitTapeTokens.prefs.smoothAnimations && !powerSave
     val isDark = RecruitTapeTokens.prefs.isDarkTheme
     val colors = RecruitTapeTokens.colors
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.92f else 0.95f)
-    val trackBorderColor = colors.hairlineStrong.copy(alpha = if (isDark) 0.35f else 0.55f)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.90f else 0.92f)
+    val trackBorderColor = colors.hairlineStrong.copy(alpha = if (isDark) 0.36f else 0.50f)
 
-    val shimmerShift = if (smooth) {
-        val transition = rememberInfiniteTransition(label = "summaryBarShimmer")
+    val wavePhase = if (smooth) {
+        val transition = rememberInfiniteTransition(label = "fluidWavePhase")
         transition.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (isIndeterminate) 1250 else 1550, easing = LinearEasing),
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "shimmerX"
+            label = "waveAngle"
+        )
+    } else {
+        remember { mutableStateOf(0f) }
+    }
+
+    val sheenShift = if (smooth) {
+        val transition = rememberInfiniteTransition(label = "fluidWaveSheen")
+        transition.animateFloat(
+            initialValue = -0.30f,
+            targetValue = 1.30f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isIndeterminate) 1300 else 2100, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "sheenX"
         )
     } else {
         remember { mutableStateOf(0.5f) }
     }
 
-    val sparkBreath = if (smooth) {
-        val transition = rememberInfiniteTransition(label = "summarySparkBreath")
-        transition.animateFloat(
-            initialValue = 0.65f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "sparkAlpha"
-        )
-    } else {
-        remember { mutableStateOf(0.85f) }
-    }
-
     Canvas(
         modifier = modifier
-            .height(14.dp)
+            .height(16.dp)
             .clip(RoundedCornerShape(999.dp))
     ) {
-        val corner = CornerRadius(size.height / 2f, size.height / 2f)
+        val h = size.height
+        val w = size.width
+        val corner = CornerRadius(h / 2f, h / 2f)
 
-        // Sculpted glass capsule track with crisp hairline rim
+        // Sculpted capsule track
         drawRoundRect(
             color = trackColor,
             size = size,
             cornerRadius = corner
         )
+
+        val outerClip = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    rect = Rect(0f, 0f, w, h),
+                    cornerRadius = corner
+                )
+            )
+        }
+
+        if (isIndeterminate || progress == null) {
+            clipPath(outerClip) {
+                val pillW = (w * 0.38f).coerceAtLeast(h * 3f)
+                val travel = w + pillW
+                val startX = ((sheenShift.value + 0.30f) / 1.60f).coerceIn(0f, 1f) * travel - pillW
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            colors.studioAccent.copy(alpha = 0.16f),
+                            colors.studioAccent,
+                            colors.auroraSecondary,
+                            colors.studioAccent.copy(alpha = 0.16f)
+                        ),
+                        startX = startX,
+                        endX = startX + pillW
+                    ),
+                    topLeft = Offset(startX.coerceIn(0f, w), 0f),
+                    size = Size(
+                        ((startX + pillW).coerceIn(0f, w) - startX.coerceIn(0f, w)).coerceAtLeast(0f),
+                        h
+                    ),
+                    cornerRadius = corner
+                )
+            }
+            drawRoundRect(
+                color = trackBorderColor,
+                size = size,
+                cornerRadius = corner,
+                style = Stroke(width = 1.dp.toPx())
+            )
+            return@Canvas
+        }
+
+        val clampedProgress = progress.coerceIn(0.01f, 1f)
+        val fillW = (w * clampedProgress).coerceIn(h * 0.65f, w)
+        val phase = wavePhase.value
+
+        clipPath(outerClip) {
+            // 1. Primary liquid fill body with gently undulating vertical meniscus along the leading edge
+            val meniscusPath = Path().apply {
+                moveTo(0f, 0f)
+                if (clampedProgress >= 0.992f) {
+                    lineTo(w, 0f)
+                    lineTo(w, h)
+                } else {
+                    val meniscusAmp = (h * 0.18f).coerceAtMost(3.dp.toPx())
+                    val steps = 16
+                    for (i in 0..steps) {
+                        val t = i / steps.toFloat()
+                        val y = t * h
+                        val edgeWave = sin(t * PI.toFloat() * 1.6f + phase) * meniscusAmp
+                        val x = (fillW + edgeWave).coerceIn(h * 0.45f, w)
+                        if (i == 0) lineTo(x, y) else lineTo(x, y)
+                    }
+                }
+                lineTo(0f, h)
+                close()
+            }
+
+            drawPath(
+                path = meniscusPath,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        colors.studioAccent,
+                        colors.studioAccent.copy(alpha = 0.90f),
+                        colors.auroraSecondary.copy(alpha = 0.88f)
+                    ),
+                    startX = 0f,
+                    endX = fillW.coerceAtLeast(1f)
+                )
+            )
+
+            // 2. Layered dual-harmonic fluid ribbon waves flowing across the liquid body
+            clipPath(meniscusPath) {
+                val waveSamples = 28
+                val waveLen = (w * 0.46f).coerceAtLeast(72.dp.toPx())
+
+                // Back harmonic wave
+                val backWave = Path().apply {
+                    moveTo(0f, h)
+                    for (i in 0..waveSamples) {
+                        val x = (i / waveSamples.toFloat()) * (fillW + 8f)
+                        val theta = (x / waveLen) * (2.0 * PI).toFloat() - phase * 1.0f
+                        val y = h * 0.50f + sin(theta) * (h * 0.19f)
+                        lineTo(x, y)
+                    }
+                    lineTo(fillW + 8f, h)
+                    close()
+                }
+                drawPath(
+                    path = backWave,
+                    color = Color.White.copy(alpha = if (isDark) 0.16f else 0.24f)
+                )
+
+                // Front faster harmonic wave
+                val frontWave = Path().apply {
+                    moveTo(0f, h)
+                    for (i in 0..waveSamples) {
+                        val x = (i / waveSamples.toFloat()) * (fillW + 8f)
+                        val theta = (x / (waveLen * 0.72f)) * (2.0 * PI).toFloat() + phase * 1.45f
+                        val y = h * 0.58f + sin(theta) * (h * 0.15f)
+                        lineTo(x, y)
+                    }
+                    lineTo(fillW + 8f, h)
+                    close()
+                }
+                drawPath(
+                    path = frontWave,
+                    color = colors.auroraTertiary.copy(alpha = if (isDark) 0.22f else 0.18f)
+                )
+
+                // Soft travelling specular sheen along top glass rim
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (isDark) 0.26f else 0.40f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = h * 0.48f
+                    ),
+                    size = Size(fillW + 6f, h * 0.48f)
+                )
+
+                if (smooth && fillW > h) {
+                    val sheenCenter = sheenShift.value * fillW
+                    val sheenHalfW = (fillW * 0.30f).coerceAtLeast(28.dp.toPx())
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (isDark) 0.28f else 0.38f),
+                                Color.Transparent
+                            ),
+                            startX = sheenCenter - sheenHalfW,
+                            endX = sheenCenter + sheenHalfW
+                        ),
+                        size = Size(fillW + 6f, h)
+                    )
+                }
+
+                // Luminous droplet glow riding the leading wave crest
+                if (clampedProgress < 0.992f) {
+                    val tipCenter = Offset((fillW - h * 0.18f).coerceAtLeast(h * 0.3f), h * 0.5f)
+                    val glowR = h * 0.95f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (isDark) 0.55f else 0.65f),
+                                Color.Transparent
+                            ),
+                            center = tipCenter,
+                            radius = glowR
+                        ),
+                        radius = glowR,
+                        center = tipCenter
+                    )
+                }
+            }
+        }
+
+        // Crisp hairline capsule outline
         drawRoundRect(
             color = trackBorderColor,
             size = size,
             cornerRadius = corner,
             style = Stroke(width = 1.dp.toPx())
         )
-
-        if (isIndeterminate || progress == null) {
-            val pillW = (size.width * 0.36f).coerceAtLeast(size.height * 3f)
-            val travel = size.width + pillW
-            val startX = (shimmerShift.value.coerceIn(-0.35f, 1.35f) + 0.35f) / 1.70f * travel - pillW
-            val clampedStart = startX.coerceIn(0f, size.width)
-            val clampedEnd = (startX + pillW).coerceIn(0f, size.width)
-            val visibleW = (clampedEnd - clampedStart).coerceAtLeast(0f)
-            if (visibleW > 1f) {
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            colors.auroraPrimary.copy(alpha = 0.22f),
-                            colors.auroraPrimary,
-                            colors.auroraSecondary,
-                            colors.auroraTertiary,
-                            colors.auroraPrimary.copy(alpha = 0.22f)
-                        ),
-                        startX = startX,
-                        endX = startX + pillW
-                    ),
-                    topLeft = Offset(clampedStart, 0f),
-                    size = Size(visibleW, size.height),
-                    cornerRadius = corner
-                )
-            }
-            return@Canvas
-        }
-
-        // Exact proportional width matching the numeric percentage readout 1:1
-        val clampedProgress = progress.coerceIn(0.01f, 1f)
-        val fillW = (size.width * clampedProgress).coerceIn(size.height * 0.55f, size.width)
-        val fillPath = Path().apply {
-            addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    rect = Rect(0f, 0f, fillW, size.height),
-                    cornerRadius = corner
-                )
-            )
-        }
-
-        clipPath(fillPath) {
-            // Precision studio-accent fill (clean monochrome-disciplined signal pop)
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        colors.studioAccent,
-                        colors.studioAccent.copy(alpha = 0.86f)
-                    ),
-                    startX = 0f,
-                    endX = size.width
-                ),
-                size = Size(fillW, size.height)
-            )
-
-            // Crisp top specular reflection strip
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDark) 0.30f else 0.42f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = size.height * 0.52f
-                ),
-                size = Size(fillW, size.height * 0.52f)
-            )
-
-            // Silky travelling liquid sheen across filled width
-            if (smooth && fillW > size.height) {
-                val sheenCenter = shimmerShift.value * fillW
-                val sheenHalfW = (fillW * 0.34f).coerceAtLeast(32.dp.toPx())
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (isDark) 0.36f else 0.48f),
-                            Color.Transparent
-                        ),
-                        startX = sheenCenter - sheenHalfW,
-                        endX = sheenCenter + sheenHalfW
-                    ),
-                    size = Size(fillW, size.height)
-                )
-            }
-
-            // Soft luminous edge pulse right at the leading edge
-            if (clampedProgress < 0.995f) {
-                val tipX = (fillW - size.height * 0.36f).coerceAtLeast(size.height * 0.36f)
-                val tipCenter = Offset(tipX, size.height / 2f)
-                val glowR = size.height * (0.95f + sparkBreath.value * 0.25f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.72f * sparkBreath.value),
-                            Color.Transparent
-                        ),
-                        center = tipCenter,
-                        radius = glowR
-                    ),
-                    radius = glowR,
-                    center = tipCenter
-                )
-            }
-        }
     }
 }
 

@@ -181,7 +181,11 @@ class MeetingSummaryEngine(
             val budget = resolveContextBudget(useLocal = useLocal, localModel = llmModel)
             val calibration = settingsRepository.getModelSpeedCalibration(budget.modelBucket)
 
-            val systemPrompt = buildSummarySystemPrompt(template, hasBookmarks = bookmarksBlock.isNotBlank())
+            val systemPrompt = buildSummarySystemPrompt(
+                template = template,
+                hasBookmarks = bookmarksBlock.isNotBlank(),
+                hasSpeakers = speakers.isNotEmpty()
+            )
             val needsChunking = formattedTranscript.length > budget.maxSinglePassChars
             val chunks = if (needsChunking) {
                 splitTranscriptBoundarySafe(formattedTranscript, budget.chunkSizeChars)
@@ -770,12 +774,18 @@ class MeetingSummaryEngine(
      */
     private fun buildSummarySystemPrompt(
         template: SummaryTemplateEntity?,
-        hasBookmarks: Boolean
+        hasBookmarks: Boolean,
+        hasSpeakers: Boolean
     ): String {
         val bookmarkRule = if (hasBookmarks) {
             "Highlight BOOKMARKED MOMENTS with their [MM:SS] timestamps."
         } else {
             "Cite inline [MM:SS] timestamps on key moments, decisions, and next steps where helpful."
+        }
+        val speakerRule = if (hasSpeakers) {
+            "Preserve speaker attribution using the tagged speaker names when relevant."
+        } else {
+            "Focus on the ideas, decisions, questions, and next steps without inventing speaker labels."
         }
 
         if (template == null) {
@@ -785,8 +795,8 @@ class MeetingSummaryEngine(
                 Guidelines:
                 - Choose whatever clean structure fits this conversation best (such as a brief overview followed by topic-based notes, crisp bullets, or short cohesive paragraphs).
                 - Use natural Markdown headings only when they genuinely clarify distinct topics. Never include empty or forced sections.
-                - Preserve key points, speaker attribution when relevant, decisions, questions/answers if they happened, and concrete next steps. $bookmarkRule
-                - Stay 100% faithful to what was actually spoken; never invent facts, roles, or timestamps.
+                - Preserve key points, decisions, questions/answers if they happened, and concrete next steps. $speakerRule $bookmarkRule
+                - Stay 100% faithful to what was actually spoken; never invent facts, speaker names, roles, or timestamps.
                 - Output clean Markdown only—no preamble, no meta-commentary, no code fences.
             """.trimIndent()
         }
@@ -800,8 +810,8 @@ class MeetingSummaryEngine(
                 You are a precise meeting analyst. Summarize the transcript into crisp, scannable Markdown strictly matching what was discussed.
                 Rules:
                 - Follow the template title/focus only; never force unrelated headings unless discussed.
-                - Use 3–4 natural ## headings. Name speaker owners and identify the Hiring Manager (the speaker answering questions) when applicable. $bookmarkRule
-                - Never invent facts or timestamps. Output clean Markdown bullets ("- ") with **bold** labels only — no preamble, no code fences.
+                - Use 3–4 natural ## headings. $speakerRule $bookmarkRule
+                - Never invent facts, speakers, or timestamps. Output clean Markdown bullets ("- ") with **bold** labels only — no preamble, no code fences.
                 Template: ${template.title}$descLine
             """.trimIndent()
         }
@@ -816,8 +826,8 @@ class MeetingSummaryEngine(
             You are a precise meeting analyst. Produce concise, high-value Markdown notes strictly grounded in the transcript.
             Rules:
             - $headingRule
-            - Attribute points by speaker; in hiring calls, recognize the Hiring Manager as the speaker answering the team's questions. $bookmarkRule
-            - Never invent facts or timestamps. Write "- None mentioned." for any empty section.
+            - $speakerRule $bookmarkRule
+            - Never invent facts, speakers, or timestamps. Write "- None mentioned." for any empty section.
             - Output clean Markdown bullets ("- ") with **bold** labels only — no preamble, no code fences.
             Template: ${template.title}
             $cleanSections
@@ -903,8 +913,17 @@ class MeetingSummaryEngine(
                 }
             }
             if (nearest != null) {
-                val spk = speakerMap[nearest.speakerKey]?.displayName ?: nearest.speakerKey
-                "- [$stamp] $spk: \"${nearest.text.trim().take(150)}\""
+                val spk = if (nearest.speakerKey.isBlank()) {
+                    null
+                } else {
+                    speakerMap[nearest.speakerKey]?.displayName?.takeIf { it.isNotBlank() }
+                        ?: nearest.speakerKey.takeIf { it.isNotBlank() }
+                }
+                if (spk != null) {
+                    "- [$stamp] $spk: \"${nearest.text.trim().take(150)}\""
+                } else {
+                    "- [$stamp] \"${nearest.text.trim().take(150)}\""
+                }
             } else {
                 "- [$stamp] Bookmarked moment"
             }
@@ -924,14 +943,19 @@ class MeetingSummaryEngine(
         for (seg in segments) {
             val cleanText = seg.text.trim()
             if (cleanText.isEmpty()) continue
-            val spk = speakerMap[seg.speakerKey]
-            val name = buildString {
-                append(spk?.displayName ?: seg.speakerKey)
-                if (!spk?.roleTag.isNullOrBlank()) {
-                    append(" (")
-                    append(spk!!.roleTag)
-                    append(")")
+            val hasSpeaker = seg.speakerKey.isNotBlank()
+            val spk = if (hasSpeaker) speakerMap[seg.speakerKey] else null
+            val name = if (hasSpeaker) {
+                buildString {
+                    append(spk?.displayName?.takeIf { it.isNotBlank() } ?: seg.speakerKey)
+                    if (!spk?.roleTag.isNullOrBlank()) {
+                        append(" (")
+                        append(spk!!.roleTag)
+                        append(")")
+                    }
                 }
+            } else {
+                ""
             }
 
             if (seg.startMs - lastTimeMarkerMs >= 60_000L) {
@@ -941,7 +965,15 @@ class MeetingSummaryEngine(
                 lastSpeakerKey = null
             }
 
-            if (seg.speakerKey == lastSpeakerKey) {
+            if (!hasSpeaker) {
+                if (lastSpeakerKey == "" && sb.isNotEmpty() && !sb.endsWith("\n")) {
+                    sb.append(" ").append(cleanText)
+                } else {
+                    if (sb.isNotEmpty() && !sb.endsWith("\n")) sb.append("\n")
+                    sb.append(cleanText)
+                    lastSpeakerKey = ""
+                }
+            } else if (seg.speakerKey == lastSpeakerKey) {
                 sb.append(" ").append(cleanText)
             } else {
                 if (sb.isNotEmpty() && !sb.endsWith("\n")) sb.append("\n")

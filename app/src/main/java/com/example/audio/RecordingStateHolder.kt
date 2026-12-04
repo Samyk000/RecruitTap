@@ -90,18 +90,21 @@ object RecordingStateHolder {
             if (normalized.isEmpty()) {
                 if (state.liveDraftText.isEmpty()) state else state.copy(liveDraftText = "")
             } else {
-                // Strip any leading 1-3 words already committed at the end of the previous line
-                val lastCommitted = state.liveTranscriptLines.lastOrNull()?.text.orEmpty()
-                val deduped = stripLeadingOverlap(lastCommitted, normalized)
+                // Strip any leading 1-5 words already committed at the end of recent lines
+                val recentCommitted = state.liveTranscriptLines.takeLast(2).joinToString(" ") { it.text }
+                val deduped = stripLeadingOverlap(recentCommitted, normalized)
                 if (deduped.isEmpty()) {
                     state
                 } else {
-                    // Prevent jarring 1-frame flicker when a noisy shorter partial momentarily replaces a fuller partial
+                    // Prevent jarring flicker when a noisy shorter partial momentarily truncates an in-flight clause
                     val prev = state.liveDraftText
-                    val looksLikeBriefTruncation = prev.length >= 12 &&
-                        deduped.length <= 4 &&
-                        prev.startsWith(deduped, ignoreCase = true)
-                    if (looksLikeBriefTruncation || prev == deduped) {
+                    val prevWords = if (prev.isBlank()) emptyList() else prev.split(' ')
+                    val nextWords = deduped.split(' ')
+                    val looksLikeTransientShrink = prevWords.size >= 3 &&
+                        nextWords.size < prevWords.size &&
+                        prevWords.take(nextWords.size).map(::normalizeWordToken) ==
+                        nextWords.map(::normalizeWordToken)
+                    if (looksLikeTransientShrink || prev == deduped) {
                         state
                     } else {
                         state.copy(liveDraftText = deduped)
@@ -118,8 +121,8 @@ object RecordingStateHolder {
             return
         }
         _telemetry.update { state ->
-            val lastCommitted = state.liveTranscriptLines.lastOrNull()?.text.orEmpty()
-            val deduped = stripLeadingOverlap(lastCommitted, cleanedText)
+            val recentCommitted = state.liveTranscriptLines.takeLast(2).joinToString(" ") { it.text }
+            val deduped = stripLeadingOverlap(recentCommitted, cleanedText)
             if (deduped.isBlank()) {
                 state.copy(liveDraftText = "")
             } else {
@@ -132,15 +135,18 @@ object RecordingStateHolder {
         }
     }
 
+    private fun normalizeWordToken(word: String): String =
+        word.lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'', '(', ')')
+
     private fun stripLeadingOverlap(prevText: String, nextText: String): String {
         if (prevText.isBlank() || nextText.isBlank()) return nextText.trim()
         val prevWords = prevText.trim().split(Regex("\\s+"))
         val nextWords = nextText.trim().split(Regex("\\s+"))
-        val maxOverlap = minOf(3, prevWords.size, nextWords.size)
+        val maxOverlap = minOf(5, prevWords.size, nextWords.size)
         for (k in maxOverlap downTo 1) {
-            val tail = prevWords.takeLast(k).map { it.lowercase().trim('.', ',', '!', '?', ';', ':') }
-            val head = nextWords.take(k).map { it.lowercase().trim('.', ',', '!', '?', ';', ':') }
-            if (tail == head) {
+            val tail = prevWords.takeLast(k).map(::normalizeWordToken)
+            val head = nextWords.take(k).map(::normalizeWordToken)
+            if (tail == head && tail.any { it.isNotEmpty() }) {
                 return nextWords.drop(k).joinToString(" ").trim()
             }
         }

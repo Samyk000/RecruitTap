@@ -150,6 +150,47 @@ class RecruitTapeRepository(
         db.transcriptDao().reassignSegmentSpeaker(segmentId, newSpeakerKey)
     }
 
+    suspend fun addManualSpeakerAndAssign(
+        meetingId: Long,
+        segmentId: Long,
+        displayName: String,
+        roleTag: String = ""
+    ) {
+        val cleaned = displayName.trim()
+        if (cleaned.isEmpty()) return
+        db.withTransaction {
+            val existing = db.speakerDao().getSpeakersForMeeting(meetingId)
+            val matched = existing.firstOrNull { it.displayName.equals(cleaned, ignoreCase = true) }
+            val speakerKey = if (matched != null) {
+                if (roleTag.isNotBlank() && matched.roleTag.isBlank()) {
+                    db.speakerDao().renameSpeaker(meetingId, matched.speakerKey, matched.displayName, roleTag.trim())
+                }
+                matched.speakerKey
+            } else {
+                val nextIndex = existing.size
+                val key = "manual_${System.currentTimeMillis()}_${nextIndex + 1}"
+                db.speakerDao().insert(
+                    SpeakerEntity(
+                        meetingId = meetingId,
+                        speakerKey = key,
+                        displayName = cleaned,
+                        roleTag = roleTag.trim(),
+                        colorIndex = nextIndex
+                    )
+                )
+                key
+            }
+            db.transcriptDao().reassignSegmentSpeaker(segmentId, speakerKey)
+        }
+    }
+
+    suspend fun clearSegmentSpeaker(meetingId: Long, segmentId: Long) {
+        db.withTransaction {
+            db.transcriptDao().reassignSegmentSpeaker(segmentId, "")
+            db.speakerDao().deleteUnusedForMeeting(meetingId)
+        }
+    }
+
     suspend fun updateTranscriptSegmentText(segmentId: Long, newText: String) {
         db.transcriptDao().updateSegmentText(segmentId, newText.trim())
     }

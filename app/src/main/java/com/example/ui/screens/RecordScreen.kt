@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -750,35 +751,90 @@ private fun LiveTranscriptPanel(
     val uiPrefs = RecruitTapeTokens.prefs
     val smooth = uiPrefs.smoothAnimations
 
-    val committedText = remember(entries) {
-        entries.joinToString(separator = " ") { it.text.trim() }.trim()
+    val committedWords = remember(entries) {
+        entries.flatMap { entry ->
+            entry.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        }
     }
+    val draftWords = remember(liveDraftText) {
+        liveDraftText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    }
+    val targetWords = remember(committedWords, draftWords) {
+        if (draftWords.isEmpty()) committedWords else committedWords + draftWords
+    }
+    val committedWordCount = committedWords.size
 
-    // Smooth word-by-word glide for incoming live draft clauses so captions flow naturally instead of jumping
-    var revealedDraftText by remember { mutableStateOf(liveDraftText) }
-    LaunchedEffect(liveDraftText, smooth) {
-        val target = liveDraftText.trim()
-        if (!smooth || target.isEmpty() || !target.startsWith(revealedDraftText) || target.length - revealedDraftText.length <= 4) {
-            revealedDraftText = target
+    // Word-level LCP smooth stream: stable prefix never resets or flickers, newly spoken words glide in softly
+    var visibleWords by remember { mutableStateOf(targetWords) }
+    var fadeStartIndex by remember { mutableStateOf(targetWords.size) }
+    val wordFadeAlpha = remember { Animatable(1f) }
+
+    LaunchedEffect(targetWords, smooth) {
+        if (targetWords.isEmpty()) {
+            visibleWords = emptyList()
+            fadeStartIndex = 0
+            wordFadeAlpha.snapTo(1f)
             return@LaunchedEffect
         }
-        var cursor = revealedDraftText.length
-        while (cursor < target.length) {
-            val nextSpace = target.indexOf(' ', startIndex = (cursor + 1).coerceAtMost(target.length))
-            cursor = if (nextSpace in (cursor + 1) until target.length) nextSpace else target.length
-            revealedDraftText = target.substring(0, cursor)
-            if (cursor < target.length) delay(28L)
+        if (!smooth) {
+            visibleWords = targetWords
+            fadeStartIndex = targetWords.size
+            wordFadeAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+
+        val lcp = commonNormalizedWordPrefix(visibleWords, targetWords)
+        if (lcp == targetWords.size && visibleWords.size == targetWords.size) {
+            // Exact same words (e.g., draft committed or casing/punctuation refined) — update silently with zero flicker
+            visibleWords = targetWords
+            fadeStartIndex = targetWords.size
+            wordFadeAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+
+        if (targetWords.size > lcp) {
+            val delta = targetWords.size - lcp
+            val step = if (delta <= 4) 1 else 2
+            var cursor = lcp
+            // Keep stable prefix intact immediately while stepping new words in smoothly
+            visibleWords = targetWords.take(cursor)
+            while (cursor < targetWords.size) {
+                val nextCursor = (cursor + step).coerceAtMost(targetWords.size)
+                fadeStartIndex = cursor
+                visibleWords = targetWords.take(nextCursor)
+                wordFadeAlpha.snapTo(0.18f)
+                wordFadeAlpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = if (step == 1) 130 else 105,
+                        easing = FastOutSlowInEasing
+                    )
+                )
+                cursor = nextCursor
+            }
+            fadeStartIndex = targetWords.size
+        } else {
+            // Rare ASR revision shortened the tail — settle softly without flashing the whole body
+            fadeStartIndex = lcp
+            visibleWords = targetWords
+            wordFadeAlpha.snapTo(0.55f)
+            wordFadeAlpha.animateTo(1f, animationSpec = tween(140, easing = FastOutSlowInEasing))
+            fadeStartIndex = targetWords.size
         }
     }
 
-    val hasAnyText = committedText.isNotEmpty() || revealedDraftText.isNotBlank()
+    val hasAnyText = visibleWords.isNotEmpty()
 
-    LaunchedEffect(committedText.length, revealedDraftText.length, liveEnabled) {
+    LaunchedEffect(visibleWords.size, liveEnabled) {
         if (liveEnabled && hasAnyText) {
-            scrollState.animateScrollTo(
-                value = scrollState.maxValue,
-                animationSpec = tween(durationMillis = if (smooth) 160 else 0, easing = FastOutSlowInEasing)
-            )
+            // Respect user scroll-up: auto-follow only when already near the bottom
+            val isNearBottom = scrollState.maxValue == 0 || (scrollState.maxValue - scrollState.value) <= 120
+            if (isNearBottom) {
+                scrollState.animateScrollTo(
+                    value = scrollState.maxValue,
+                    animationSpec = tween(durationMillis = if (smooth) 190 else 0, easing = FastOutSlowInEasing)
+                )
+            }
         }
     }
 
@@ -808,24 +864,6 @@ private fun LiveTranscriptPanel(
         },
         label = "liveTranscriptChevron"
     )
-
-    // Discrete lifecycle-aware caret blink (~1.8 Hz instead of 120 Hz full-text recomposition)
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var caretVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(smooth, isRecording, liveEnabled, hasAnyText, lifecycleOwner) {
-        if (!isRecording || !liveEnabled || !hasAnyText) {
-            caretVisible = false
-            return@LaunchedEffect
-        }
-        caretVisible = true
-        if (!smooth) return@LaunchedEffect
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                delay(540L)
-                caretVisible = !caretVisible
-            }
-        }
-    }
 
     Surface(
         modifier = modifier.testTag("live_transcript_card"),
@@ -988,38 +1026,71 @@ private fun LiveTranscriptPanel(
                                 }
                             }
                         } else {
-                            // Ultra-clean minimal flowing text stream with smooth live draft words inline
+                            // Flicker-free flowing transcript: committed prefix stays rock-steady,
+                            // live draft shifts softly in accent ink, and only the newest words ease in
                             val primaryInk = MaterialTheme.colorScheme.onBackground
-                            val liveWordInk = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.90f)
-                            val caretInk = RecruitTapeTokens.colors.studioAccent.copy(
-                                alpha = if (caretVisible) 0.92f else 0.14f
-                            )
+                            val liveWordInk = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.88f)
+                            val revealAlpha = wordFadeAlpha.value.coerceIn(0.15f, 1f)
 
                             val flowingText = remember(
-                                committedText,
-                                revealedDraftText,
-                                isRecording,
-                                caretVisible,
+                                visibleWords,
+                                committedWordCount,
+                                fadeStartIndex,
+                                revealAlpha,
                                 primaryInk,
-                                liveWordInk,
-                                caretInk
+                                liveWordInk
                             ) {
+                                val total = visibleWords.size
+                                val committedEnd = committedWordCount.coerceIn(0, total)
+                                val fadeStart = fadeStartIndex.coerceIn(0, total)
+
+                                fun sliceWords(start: Int, end: Int): String =
+                                    if (start < end) visibleWords.subList(start, end).joinToString(" ") else ""
+
                                 buildAnnotatedString {
-                                    if (committedText.isNotEmpty()) {
+                                    // 1. Stable committed words
+                                    val stableCommittedEnd = minOf(committedEnd, fadeStart)
+                                    val stableCommitted = sliceWords(0, stableCommittedEnd)
+                                    if (stableCommitted.isNotEmpty()) {
                                         withStyle(SpanStyle(color = primaryInk, fontWeight = FontWeight.Normal)) {
-                                            append(committedText)
+                                            append(stableCommitted)
                                         }
                                     }
-                                    if (revealedDraftText.isNotBlank()) {
-                                        if (committedText.isNotEmpty()) append(" ")
-                                        withStyle(SpanStyle(color = liveWordInk, fontWeight = FontWeight.Medium)) {
-                                            append(revealedDraftText)
+
+                                    // 2. Newly fading committed words (if chunk committed while fading in)
+                                    if (stableCommittedEnd < committedEnd) {
+                                        if (length > 0) append(" ")
+                                        withStyle(
+                                            SpanStyle(
+                                                color = primaryInk.copy(alpha = revealAlpha),
+                                                fontWeight = FontWeight.Normal
+                                            )
+                                        ) {
+                                            append(sliceWords(stableCommittedEnd, committedEnd))
                                         }
                                     }
-                                    if (isRecording) {
-                                        append(" ")
-                                        withStyle(SpanStyle(color = caretInk, fontWeight = FontWeight.Bold)) {
-                                            append("▎")
+
+                                    // 3. Stable live draft words
+                                    val stableDraftStart = committedEnd
+                                    val stableDraftEnd = maxOf(committedEnd, minOf(total, fadeStart))
+                                    if (stableDraftStart < stableDraftEnd) {
+                                        if (length > 0) append(" ")
+                                        withStyle(SpanStyle(color = liveWordInk, fontWeight = FontWeight.Normal)) {
+                                            append(sliceWords(stableDraftStart, stableDraftEnd))
+                                        }
+                                    }
+
+                                    // 4. Newly gliding live draft words
+                                    val fadingDraftStart = maxOf(committedEnd, fadeStart)
+                                    if (fadingDraftStart < total) {
+                                        if (length > 0) append(" ")
+                                        withStyle(
+                                            SpanStyle(
+                                                color = liveWordInk.copy(alpha = liveWordInk.alpha * revealAlpha),
+                                                fontWeight = FontWeight.Normal
+                                            )
+                                        ) {
+                                            append(sliceWords(fadingDraftStart, total))
                                         }
                                     }
                                 }
@@ -1041,6 +1112,21 @@ private fun LiveTranscriptPanel(
                                         .fillMaxWidth()
                                         .testTag("live_transcript_flowing_text")
                                 )
+                                // Decoupled live pulse indicator — animates on GPU graphicsLayer without recomposing transcript text
+                                if (isRecording) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        PulsingStatusDot(sizeDp = 6)
+                                        Text(
+                                            text = if (isSpeechDetected) "Capturing speech…" else "Listening…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(8.dp))
                             }
                         }
@@ -1049,6 +1135,18 @@ private fun LiveTranscriptPanel(
             }
         }
     }
+}
+
+private fun commonNormalizedWordPrefix(a: List<String>, b: List<String>): Int {
+    val limit = minOf(a.size, b.size)
+    var i = 0
+    while (i < limit) {
+        val normA = a[i].lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'')
+        val normB = b[i].lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'')
+        if (normA != normB) break
+        i++
+    }
+    return i
 }
 
 @Composable

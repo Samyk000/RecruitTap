@@ -356,7 +356,7 @@ class MeetingsViewModel(
                         meetingId = meetingId,
                         meetingTitle = meetingTitle,
                         headline = "Transcript ready",
-                        detail = "Tap to view speakers and generate a summary.",
+                        detail = "Tap to review the transcript and generate a summary.",
                         openSummaryTab = false
                     )
                 } else {
@@ -602,6 +602,23 @@ class MeetingsViewModel(
         }
     }
 
+    fun addManualSpeakerAndAssign(
+        meetingId: Long,
+        segmentId: Long,
+        displayName: String,
+        roleTag: String = ""
+    ) {
+        viewModelScope.launch {
+            repository.addManualSpeakerAndAssign(meetingId, segmentId, displayName, roleTag)
+        }
+    }
+
+    fun clearSegmentSpeaker(meetingId: Long, segmentId: Long) {
+        viewModelScope.launch {
+            repository.clearSegmentSpeaker(meetingId, segmentId)
+        }
+    }
+
     fun updateSegmentText(segmentId: Long, text: String) {
         viewModelScope.launch {
             repository.updateTranscriptSegmentText(segmentId, text)
@@ -640,8 +657,17 @@ class MeetingsViewModel(
                 appendLine("## Full Transcript")
                 appendLine()
                 detail.transcript.forEach { seg ->
-                    val spk = speakerMap[seg.speakerKey]?.displayName ?: seg.speakerKey
-                    appendLine("- **[${formatDurationClock(seg.startMs)}] $spk:** ${seg.text}")
+                    val spk = if (seg.speakerKey.isBlank()) {
+                        null
+                    } else {
+                        speakerMap[seg.speakerKey]?.displayName?.takeIf { it.isNotBlank() }
+                            ?: seg.speakerKey.takeIf { it.isNotBlank() }
+                    }
+                    if (spk != null) {
+                        appendLine("- **[${formatDurationClock(seg.startMs)}] $spk:** ${seg.text}")
+                    } else {
+                        appendLine("- **[${formatDurationClock(seg.startMs)}]** ${seg.text}")
+                    }
                 }
             }
         }.trim()

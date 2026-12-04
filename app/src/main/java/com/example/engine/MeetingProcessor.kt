@@ -2,16 +2,13 @@ package com.example.engine
 
 import android.content.Context
 import android.util.Log
-import com.example.audio.AcousticDiarizer
 import com.example.audio.VadWindow
 import com.example.audio.WavFileWriter
 import com.example.data.InferenceEngineMode
 import com.example.data.MeetingProcessingState
 import com.example.data.ModelKind
-import com.example.data.ModelStatus
 import com.example.data.RecruitTapeRepository
 import com.example.data.SettingsRepository
-import com.example.data.SpeakerEntity
 import com.example.data.TranscriptSegmentEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +19,11 @@ private const val TAG = "MeetingProcessor"
 
 /**
  * Post-meeting processing orchestrator:
- * 1. Reads VAD speech segments (skipping long silence while retaining original timestamps).
- * 2. Loads active Whisper GGML model (or routes to BYO Whisper endpoint).
- * 3. Transcribes each merged speech window.
- * 4. Runs AcousticDiarizer to separate Speaker 1 / Speaker 2.
- * 5. Persists transcript & speakers to Room and unloads Whisper to reclaim RAM.
+ * 1. Reads VAD speech segments (falling back to full-recording windows if laptop audio was soft).
+ * 2. Loads active Parakeet ONNX or Whisper GGML model (or routes to Cloud BYO STT endpoint).
+ * 3. Transcribes each speech window with overlap padding and word-level overlap deduplication.
+ * 4. Persists clean, chronological untagged transcript blocks (optional manual speaker tagging in UI)
+ *    and unloads the local voice model to reclaim RAM.
  */
 class MeetingProcessor(
     private val context: Context,
@@ -36,6 +33,12 @@ class MeetingProcessor(
     private val byoApiClient: ByoApiClient,
     private val downloadManager: ModelDownloadManager
 ) {
+    private data class RawTranscriptChunk(
+        val startMs: Long,
+        val endMs: Long,
+        val text: String
+    )
+
     suspend fun processMeeting(
         meetingId: Long,
         onStatusUpdate: (String) -> Unit = {}
@@ -59,16 +62,11 @@ class MeetingProcessor(
             )
             onStatusUpdate("Preparing speech segments…")
 
-            // Build speech chunks with tight pause boundaries + acoustic speaker-change splitting
+            // Build laptop-safe speech chunks without risky acoustic speaker splitting
             val rawVad = repository.getVadSegments(meetingId)
-            val baseChunks = buildTranscriptionChunks(
+            val speechChunks = buildTranscriptionChunks(
                 vadWindows = rawVad.map { VadWindow(it.startMs, it.endMs, it.avgRmsDb, it.isBookmarked) },
                 totalDurationMs = meeting.durationMs
-            )
-            val speechChunks = AcousticDiarizer.refineSpeechChunksForSpeakerTurns(
-                pcm16kWavFile = pcmFile,
-                chunks = baseChunks,
-                maxChunkMs = 12_000L
             )
 
             // Resolve active transcription engine from user selection
@@ -124,7 +122,7 @@ class MeetingProcessor(
             }
 
             val tempDir = File(context.cacheDir, "stt_slices").apply { mkdirs() }
-            val transcribedInputs = mutableListOf<AcousticDiarizer.AcousticSegmentInput>()
+            val rawChunks = mutableListOf<RawTranscriptChunk>()
             var rollingWhisperPrompt: String? = null
 
             speechChunks.forEachIndexed { index, chunk ->
@@ -169,8 +167,8 @@ class MeetingProcessor(
 
                     val cleaned = sanitizeTranscriptChunk(text)
                     if (cleaned.isNotEmpty()) {
-                        transcribedInputs.add(
-                            AcousticDiarizer.AcousticSegmentInput(
+                        rawChunks.add(
+                            RawTranscriptChunk(
                                 startMs = chunk.startMs,
                                 endMs = chunk.endMs,
                                 text = cleaned
@@ -188,50 +186,24 @@ class MeetingProcessor(
                 }
             }
 
-            if (transcribedInputs.isEmpty()) {
+            if (rawChunks.isEmpty()) {
                 throw IllegalStateException(
                     "No intelligible speech detected in this recording. Check microphone placement near laptop speakers or lower VAD threshold."
                 )
             }
 
-            // Stage 2: Acoustic Speaker Diarization
-            onStatusUpdate("Running acoustic speaker diarization…")
-            repository.updateMeetingProcessingState(
-                meetingId,
-                MeetingProcessingState.DIARIZING,
-                "Separating speakers…"
-            )
-
-            val rawDiarized = AcousticDiarizer.autoDetectAndDiarize(
-                pcm16kWavFile = pcmFile,
-                segments = transcribedInputs,
-                maxSpeakers = 6
-            )
-            val diarized = coalesceConsecutiveSameSpeakerTurns(rawDiarized)
-
-            val existingSpeakers = repository.getSpeakers(meetingId).associateBy { it.speakerKey }
-            val speakerKeys = diarized.map { it.speakerKey }.distinct()
-            val speakersToSave = speakerKeys.mapIndexed { idx, key ->
-                existingSpeakers[key] ?: SpeakerEntity(
-                    meetingId = meetingId,
-                    speakerKey = key,
-                    displayName = "Speaker ${idx + 1}",
-                    roleTag = "",
-                    colorIndex = idx
-                )
-            }
-
-            val segmentsToSave = diarized.map {
+            val coalesced = coalesceTranscriptChunks(rawChunks)
+            val segmentsToSave = coalesced.map {
                 TranscriptSegmentEntity(
                     meetingId = meetingId,
-                    speakerKey = it.speakerKey,
+                    speakerKey = "",
                     startMs = it.startMs,
                     endMs = it.endMs,
                     text = it.text
                 )
             }
 
-            repository.saveTranscriptAndSpeakers(meetingId, speakersToSave, segmentsToSave)
+            repository.saveTranscriptAndSpeakers(meetingId, emptyList(), segmentsToSave)
             Result.success(Unit)
         } catch (ce: CancellationException) {
             repository.updateMeetingProcessingState(
@@ -310,24 +282,42 @@ class MeetingProcessor(
             }
         }
         merged.add(VadWindow(currentStart, currentEnd, currentDb))
-        return merged
+
+        // Gently slice any single continuous speech block longer than 14s so ASR never clips words
+        val bounded = mutableListOf<VadWindow>()
+        for (win in merged) {
+            val len = win.endMs - win.startMs
+            if (len <= 14_000L) {
+                bounded.add(win)
+            } else {
+                var pos = win.startMs
+                while (pos < win.endMs) {
+                    val end = (pos + 12_000L).coerceAtMost(win.endMs)
+                    if (end - pos >= 350L) {
+                        bounded.add(VadWindow(pos, end, win.avgRmsDb))
+                    }
+                    pos = end
+                }
+            }
+        }
+        return bounded
     }
 
     /**
-     * Coalesces consecutive turns attributed to the same speaker when separated by a short pause
-     * so solo monologues and multi-sentence answers read smoothly without fragmented 1-line bubbles.
+     * Coalesces consecutive transcript windows separated by short pauses into clean, readable
+     * paragraphs while deduplicating any repeated boundary words from the overlap padding.
      */
-    private fun coalesceConsecutiveSameSpeakerTurns(
-        turns: List<AcousticDiarizer.DiarizedSegment>
-    ): List<AcousticDiarizer.DiarizedSegment> {
-        if (turns.size <= 1) return turns
-        val merged = mutableListOf(turns.first())
-        for (i in 1 until turns.size) {
-            val next = turns[i]
+    private fun coalesceTranscriptChunks(
+        chunks: List<RawTranscriptChunk>
+    ): List<RawTranscriptChunk> {
+        if (chunks.size <= 1) return chunks
+        val merged = mutableListOf(chunks.first())
+        for (i in 1 until chunks.size) {
+            val next = chunks[i]
             val prev = merged.last()
             val gapMs = next.startMs - prev.endMs
             val combinedTextLen = prev.text.length + next.text.length + 1
-            if (next.speakerKey == prev.speakerKey && gapMs <= 1_800L && combinedTextLen <= 440) {
+            if (gapMs <= 1_600L && combinedTextLen <= 440) {
                 merged[merged.lastIndex] = prev.copy(
                     endMs = maxOf(prev.endMs, next.endMs),
                     text = joinDeduplicatingOverlap(prev.text, next.text)
@@ -345,11 +335,11 @@ class MeetingProcessor(
         if (prevWords.isEmpty()) return nextText.trim()
         if (nextWords.isEmpty()) return prevText.trim()
 
-        val maxOverlap = minOf(3, prevWords.size, nextWords.size)
+        val maxOverlap = minOf(5, prevWords.size, nextWords.size)
         for (k in maxOverlap downTo 1) {
             val tail = prevWords.takeLast(k).map { it.lowercase().trim('.', ',', '!', '?') }
             val head = nextWords.take(k).map { it.lowercase().trim('.', ',', '!', '?') }
-            if (tail == head) {
+            if (tail == head && tail.any { it.isNotEmpty() }) {
                 val remainder = nextWords.drop(k).joinToString(" ")
                 return if (remainder.isBlank()) prevText.trim() else "${prevText.trim()} $remainder"
             }

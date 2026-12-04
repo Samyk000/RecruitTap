@@ -47,7 +47,9 @@ import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
@@ -518,61 +520,148 @@ private fun ActiveSetupTab(
 
         // 3. Summary Templates & Audio Preferences Card
         item {
+            val formatSegColors = SegmentedButtonDefaults.colors(
+                activeContainerColor = RecruitTapeTokens.colors.studioAccentContainer,
+                activeContentColor = RecruitTapeTokens.colors.studioAccent,
+                activeBorderColor = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.55f),
+                inactiveContainerColor = MaterialTheme.colorScheme.background,
+                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                inactiveBorderColor = RecruitTapeTokens.colors.hairlineStrong
+            )
             EditorialCard {
                 Text(
                     text = "Summary Templates & Audio",
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
+                // Subsection 1: Default Summary Template
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = RecruitTapeTokens.colors.studioAccentContainer,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = null,
+                                    tint = RecruitTapeTokens.colors.studioAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Default Summary Template",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "$activeTemplateTitle · $templateCount available",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onManageTemplates,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("settings_manage_templates_button")
+                    ) {
+                        Text("Manage", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
+                Spacer(Modifier.height(14.dp))
+
+                // Subsection 2: Recording Storage Format (Full-width centered 2-option segmented control)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = RecruitTapeTokens.colors.studioAccentContainer,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = RecruitTapeTokens.colors.studioAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column {
                         Text(
-                            text = "Default Summary Template",
-                            style = MaterialTheme.typography.titleSmall
+                            text = "Recording Storage Format",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "$activeTemplateTitle ($templateCount templates available)",
+                            text = if (settings.archiveFormat == AudioArchiveFormat.M4A_AAC) {
+                                "Smaller AAC files ideal for long meetings"
+                            } else {
+                                "Uncompressed lossless PCM audio"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(
-                        onClick = onManageTemplates,
-                        modifier = Modifier
-                            .height(42.dp)
-                            .testTag("settings_manage_templates_button")
-                    ) {
-                        Text("Manage")
-                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
-                HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
-                Spacer(Modifier.height(12.dp))
-
-                // Audio Archive Format
-                Text(
-                    text = "Recording Storage Format",
-                    style = MaterialTheme.typography.titleSmall
+                val formatOptions = listOf(
+                    AudioArchiveFormat.M4A_AAC to "M4A (Compact)",
+                    AudioArchiveFormat.WAV_PCM to "WAV (Lossless)"
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.archiveFormat == AudioArchiveFormat.M4A_AAC,
-                        onClick = { onSelectArchiveFormat(AudioArchiveFormat.M4A_AAC) },
-                        label = { Text("M4A (Compact)") }
-                    )
-                    FilterChip(
-                        selected = settings.archiveFormat == AudioArchiveFormat.WAV_PCM,
-                        onClick = { onSelectArchiveFormat(AudioArchiveFormat.WAV_PCM) },
-                        label = { Text("WAV (Lossless)") }
-                    )
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_format_segmented_row")
+                ) {
+                    formatOptions.forEachIndexed { idx, (formatCode, label) ->
+                        val selected = settings.archiveFormat == formatCode
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = { onSelectArchiveFormat(formatCode) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, formatOptions.size),
+                            colors = formatSegColors,
+                            modifier = Modifier.testTag("audio_format_${formatCode.lowercase()}")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1086,11 +1175,20 @@ private fun CloudByoTab(
                     onValueChange = { apiKeyDraft = it },
                     label = {
                         Text(
-                            if (settings.hasByoApiKey) {
-                                "API Key (Saved & Keystore-Encrypted — enter to replace)"
+                            text = if (settings.hasByoApiKey) "API Key (Saved)" else "API Key",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            text = if (settings.hasByoApiKey) {
+                                "Enter new key to replace"
                             } else {
-                                "BYO API Key (leave blank for Local)"
-                            }
+                                "Paste key (optional)"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
