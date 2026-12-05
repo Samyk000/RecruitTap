@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.domain.ProcessingNotificationGateway
 import kotlin.math.abs
 
 /**
@@ -24,7 +25,7 @@ import kotlin.math.abs
  * - Default-importance channel for the final tappable "Summary ready" / "Transcript ready" alert.
  * - Gracefully respects Android 13+ POST_NOTIFICATIONS permission with zero crashes if denied.
  */
-class ProcessingNotificationHelper(private val context: Context) {
+class ProcessingNotificationHelper(private val context: Context) : ProcessingNotificationGateway {
 
     private var channelsCreated = false
     private var lastNotifyAtMs = 0L
@@ -83,15 +84,15 @@ class ProcessingNotificationHelper(private val context: Context) {
         )
     }
 
-    fun showProgress(
+    override fun showProgress(
         meetingId: Long,
         meetingTitle: String,
         taskHeadline: String,
         statusText: String,
         progressPercent: Int?,
-        etaSeconds: Int? = null,
-        openSummaryTab: Boolean = true,
-        force: Boolean = false
+        etaSeconds: Int?,
+        openSummaryTab: Boolean,
+        force: Boolean
     ) {
         if (!hasNotificationPermission()) return
         ensureChannels()
@@ -132,17 +133,19 @@ class ProcessingNotificationHelper(private val context: Context) {
             .setContentIntent(buildOpenMeetingIntent(meetingId, openSummaryTab))
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(PROGRESS_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked mid-flight; ignore silently without crashing background processing.
         }
     }
 
-    fun showCompleted(
+    override fun showCompleted(
         meetingId: Long,
         meetingTitle: String,
         headline: String,
         detail: String,
-        openSummaryTab: Boolean = true
+        openSummaryTab: Boolean
     ) {
         dismissProgress()
         if (!hasNotificationPermission()) return
@@ -158,12 +161,14 @@ class ProcessingNotificationHelper(private val context: Context) {
             .setContentIntent(buildOpenMeetingIntent(meetingId, openSummaryTab))
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(COMPLETE_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked mid-flight; ignore silently without crashing background processing.
         }
     }
 
-    fun dismissProgress() {
+    override fun dismissProgress() {
         lastNotifyAtMs = 0L
         lastNotifiedPercent = -1
         lastNotifiedStatus = ""

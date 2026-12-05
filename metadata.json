@@ -2,5 +2,5 @@
   "name": "RecruitTape",
   "description": "Local-first Android meeting recorder with automatic multi-speaker transcription (Parakeet & Whisper) and customizable Meetily-style AI meeting summaries.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

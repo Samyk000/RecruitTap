@@ -9,6 +9,7 @@ import android.media.PlaybackParams
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import com.example.domain.AudioPlaybackGateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,7 +39,7 @@ data class PlaybackState(
 class AudioPlaybackController(
     private val context: Context,
     private val scope: CoroutineScope
-) {
+) : AudioPlaybackGateway {
     private var player: MediaPlayer? = null
     private var pollJob: Job? = null
     private val audioManager: AudioManager? =
@@ -46,7 +47,7 @@ class AudioPlaybackController(
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private val _state = MutableStateFlow(PlaybackState())
-    val state: StateFlow<PlaybackState> = _state.asStateFlow()
+    override val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
@@ -69,7 +70,7 @@ class AudioPlaybackController(
         }
     }
 
-    fun loadFile(filePath: String) {
+    override fun loadFile(filePath: String) {
         if (_state.value.loadedFilePath == filePath && player != null) return
         release()
         val file = File(filePath)
@@ -114,7 +115,7 @@ class AudioPlaybackController(
         }
     }
 
-    fun togglePlayPause() {
+    override fun togglePlayPause() {
         val mp = player ?: return
         if (mp.isPlaying) {
             pauseInternal()
@@ -126,7 +127,7 @@ class AudioPlaybackController(
         }
     }
 
-    fun seekTo(positionMs: Long, autoPlay: Boolean = false) {
+    override fun seekTo(positionMs: Long, autoPlay: Boolean) {
         val mp = player ?: return
         val clamped = positionMs.coerceIn(0L, mp.duration.toLong().coerceAtLeast(0L))
         mp.seekTo(clamped.toInt())
@@ -143,7 +144,7 @@ class AudioPlaybackController(
         }
     }
 
-    fun cycleSpeed() {
+    override fun cycleSpeed() {
         val mp = player ?: return
         val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
         val next = speeds[(speeds.indexOf(_state.value.playbackSpeed) + 1) % speeds.size]
@@ -152,6 +153,8 @@ class AudioPlaybackController(
             mp.playbackParams = PlaybackParams().setSpeed(next)
             if (!wasPlaying) mp.pause()
             _state.update { it.copy(playbackSpeed = next) }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to update playback speed to ${next}x", err)
         }
     }
 
@@ -220,7 +223,7 @@ class AudioPlaybackController(
         }
     }
 
-    fun release() {
+    override fun release() {
         pollJob?.cancel()
         pollJob = null
         abandonAudioFocus()

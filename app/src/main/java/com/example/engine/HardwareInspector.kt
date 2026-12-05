@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import com.example.data.LocalModelEntity
+import com.example.domain.HardwareProfileProvider
 
 data class DeviceHardwareProfile(
     val deviceModel: String,
@@ -22,6 +23,10 @@ enum class ModelCompatibility {
     COMPATIBLE,
     HIGH_RAM_WARNING,
     UNSUPPORTED_ABI
+}
+
+class AndroidHardwareProfileProvider(private val context: Context) : HardwareProfileProvider {
+    override fun inspect(): DeviceHardwareProfile = HardwareInspector.inspect(context)
 }
 
 object HardwareInspector {

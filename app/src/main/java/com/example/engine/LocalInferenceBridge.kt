@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import com.example.domain.LocalModelUnloader
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -41,7 +42,7 @@ private const val IDLE_UNLOAD_TIMEOUT_MS = 3L * 60L * 1000L // 3 minutes of inac
  *    background thread priority (so UI stays buttery smooth), 3-minute idle auto-unload,
  *    and immediate OS low-memory / trimMemory eviction for idle models.
  */
-class LocalInferenceBridge {
+class LocalInferenceBridge : LocalModelUnloader {
 
     private val whisperMutex = Mutex()
     private val parakeetMutex = Mutex()
@@ -255,7 +256,7 @@ class LocalInferenceBridge {
         }
     }
 
-    suspend fun unloadWhisperModel() = whisperMutex.withLock {
+    override suspend fun unloadWhisperModel() = whisperMutex.withLock {
         withContext(Dispatchers.IO) {
             if (loadedWhisperPath != null) {
                 runCatching { WhisperBridge.release() }
@@ -379,7 +380,7 @@ class LocalInferenceBridge {
         }
     }
 
-    suspend fun unloadParakeetModel() = parakeetMutex.withLock {
+    override suspend fun unloadParakeetModel() = parakeetMutex.withLock {
         withContext(Dispatchers.IO) {
             runCatching { parakeetRecognizer?.release() }
             parakeetRecognizer = null
@@ -600,10 +601,10 @@ class LocalInferenceBridge {
                                 }
 
                                 val streamCallback = object : GenStream {
-                                    override fun onDelta(delta: String) {
-                                        if (delta.isNotEmpty()) {
-                                            fullText.append(delta)
-                                            onToken(delta)
+                                    override fun onDelta(text: String) {
+                                        if (text.isNotEmpty()) {
+                                            fullText.append(text)
+                                            onToken(text)
                                         }
                                     }
 
@@ -707,7 +708,7 @@ class LocalInferenceBridge {
         }
     }
 
-    suspend fun unloadLlamaModel() = llamaMutex.withLock {
+    override suspend fun unloadLlamaModel() = llamaMutex.withLock {
         withContext(Dispatchers.IO) {
             if (loadedLlamaPath != null) {
                 runCatching { LlamaBridge.nativeCancelGenerate() }

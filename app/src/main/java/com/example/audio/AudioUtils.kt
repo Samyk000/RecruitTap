@@ -254,12 +254,17 @@ class M4aAacEncoder(
 
     override fun close() {
         runCatching { drainEncoder(endOfStream = true) }
+            .onFailure { Log.w(TAG, "Error draining AAC encoder on close", it) }
         runCatching { codec.stop() }
+            .onFailure { Log.w(TAG, "Error stopping AAC codec", it) }
         runCatching { codec.release() }
+            .onFailure { Log.w(TAG, "Error releasing AAC codec", it) }
         if (muxerStarted) {
             runCatching { muxer.stop() }
+                .onFailure { Log.w(TAG, "Error stopping M4A muxer", it) }
         }
         runCatching { muxer.release() }
+            .onFailure { Log.w(TAG, "Error releasing M4A muxer", it) }
     }
 }
 

@@ -104,8 +104,7 @@ fun MeetingsScreen(
         }
     }
 
-    if (pendingDelete != null) {
-        val target = pendingDelete!!
+    pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Delete Recording?") },

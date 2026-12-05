@@ -1,6 +1,5 @@
 package com.example.ui.viewmodel
 
-import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -14,15 +13,16 @@ import com.example.data.LocalModelEntity
 import com.example.data.ModelKind
 import com.example.data.ModelStatus
 import com.example.data.ReadingTextScale
-import com.example.data.RecruitTapeRepository
-import com.example.data.SettingsRepository
 import com.example.data.SummaryTemplateEntity
 import com.example.data.SummaryTemplateSeeder
-import com.example.engine.ByoApiClient
+import com.example.domain.AppSettingsStore
+import com.example.domain.ByoCatalogGateway
+import com.example.domain.HardwareProfileProvider
+import com.example.domain.LocalModelUnloader
+import com.example.domain.ModelCatalogRepository
+import com.example.domain.ModelDownloadGateway
+import com.example.domain.TemplateRepository
 import com.example.engine.DeviceHardwareProfile
-import com.example.engine.HardwareInspector
-import com.example.engine.LocalInferenceBridge
-import com.example.engine.ModelDownloadManager
 import com.example.engine.OpenRouterModelOption
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,14 +40,16 @@ data class ModelsUiFeedback(
 )
 
 class ModelsViewModel(
-    private val repository: RecruitTapeRepository,
-    private val settingsRepository: SettingsRepository,
-    private val downloadManager: ModelDownloadManager,
-    private val localBridge: LocalInferenceBridge,
-    private val byoApiClient: ByoApiClient
+    private val modelRepository: ModelCatalogRepository,
+    private val templateRepository: TemplateRepository,
+    private val settingsRepository: AppSettingsStore,
+    private val downloadManager: ModelDownloadGateway,
+    private val localBridge: LocalModelUnloader,
+    private val byoApiClient: ByoCatalogGateway,
+    private val hardwareProfileProvider: HardwareProfileProvider
 ) : ViewModel() {
 
-    val models: StateFlow<List<LocalModelEntity>> = repository.localModels.stateIn(
+    val models: StateFlow<List<LocalModelEntity>> = modelRepository.localModels.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -59,7 +61,7 @@ class ModelsViewModel(
         initialValue = AppSettings()
     )
 
-    val summaryTemplates: StateFlow<List<SummaryTemplateEntity>> = repository.summaryTemplates.stateIn(
+    val summaryTemplates: StateFlow<List<SummaryTemplateEntity>> = templateRepository.summaryTemplates.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SummaryTemplateSeeder.builtInTemplates()
@@ -80,8 +82,8 @@ class ModelsViewModel(
     private val _openRouterError = MutableStateFlow<String?>(null)
     val openRouterError: StateFlow<String?> = _openRouterError.asStateFlow()
 
-    fun refreshHardwareProfile(context: Context) {
-        _hardwareProfile.value = HardwareInspector.inspect(context)
+    fun refreshHardwareProfile() {
+        _hardwareProfile.value = hardwareProfileProvider.inspect()
     }
 
     fun clearBanner() {
@@ -237,7 +239,7 @@ class ModelsViewModel(
             "Custom summary template."
         }
         viewModelScope.launch {
-            repository.saveCustomTemplate(
+            templateRepository.saveCustomTemplate(
                 SummaryTemplateEntity(
                     id = targetId,
                     title = cleanTitle,
@@ -262,7 +264,7 @@ class ModelsViewModel(
             updatedAt = System.currentTimeMillis()
         )
         viewModelScope.launch {
-            repository.saveCustomTemplate(copy)
+            templateRepository.saveCustomTemplate(copy)
             settingsRepository.setDefaultSummaryTemplateId(copy.id)
             _feedback.value = ModelsUiFeedback(bannerMessage = "Duplicated \"${source.title}\" as editable template.")
         }
@@ -270,7 +272,7 @@ class ModelsViewModel(
 
     fun deleteCustomTemplate(templateId: String) {
         viewModelScope.launch {
-            repository.deleteCustomTemplate(templateId)
+            templateRepository.deleteCustomTemplate(templateId)
             if (settings.value.defaultSummaryTemplateId == templateId) {
                 settingsRepository.setDefaultSummaryTemplateId(SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID)
             }
@@ -397,11 +399,13 @@ class ModelsViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return ModelsViewModel(
-                        container.repository,
-                        container.settingsRepository,
-                        container.modelDownloadManager,
-                        container.localBridge,
-                        container.byoApiClient
+                        modelRepository = container.repository,
+                        templateRepository = container.repository,
+                        settingsRepository = container.settingsRepository,
+                        downloadManager = container.modelDownloadManager,
+                        localBridge = container.localBridge,
+                        byoApiClient = container.byoApiClient,
+                        hardwareProfileProvider = container.hardwareProfileProvider
                     ) as T
                 }
             }

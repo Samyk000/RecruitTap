@@ -34,20 +34,6 @@ object ModelStatus {
     const val FAILED = "FAILED"
 }
 
-object DiffChangeType {
-    const val ADDED = "ADDED"
-    const val MODIFIED = "MODIFIED"
-    const val REMOVED = "REMOVED"
-    const val CLARIFIED = "CLARIFIED"
-}
-
-object DiffReviewStatus {
-    const val PENDING = "PENDING"
-    const val APPROVED = "APPROVED"
-    const val REJECTED = "REJECTED"
-    const val EDITED = "EDITED"
-}
-
 @Entity(tableName = "meetings")
 data class MeetingEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -127,73 +113,6 @@ data class TranscriptSegmentEntity(
     val endMs: Long,
     val text: String,
     val confidence: Float = 0.9f
-)
-
-@Entity(tableName = "job_descriptions")
-data class JobDescriptionEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val title: String,
-    val companyOrTeam: String = "",
-    val rawText: String,
-    val sourceFileName: String = "Pasted JD",
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
-)
-
-@Entity(
-    tableName = "jd_requirements",
-    foreignKeys = [
-        ForeignKey(
-            entity = JobDescriptionEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["jdId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
-    indices = [Index("jdId")]
-)
-data class JdRequirementEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val jdId: Long,
-    val section: String,
-    val text: String,
-    val priority: String = "Must-Have",
-    val orderIndex: Int = 0
-)
-
-@Entity(
-    tableName = "requirement_diffs",
-    foreignKeys = [
-        ForeignKey(
-            entity = JobDescriptionEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["jdId"],
-            onDelete = ForeignKey.CASCADE
-        ),
-        ForeignKey(
-            entity = MeetingEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["meetingId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
-    indices = [Index("jdId"), Index("meetingId")]
-)
-data class RequirementDiffEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val jdId: Long,
-    val meetingId: Long,
-    val changeType: String,
-    val section: String,
-    val originalText: String = "",
-    val proposedText: String,
-    val priority: String = "Must-Have",
-    val evidenceQuote: String = "",
-    val evidenceSpeaker: String = "",
-    val evidenceTimestampMs: Long = 0L,
-    val status: String = DiffReviewStatus.PENDING,
-    val editedText: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "local_models")

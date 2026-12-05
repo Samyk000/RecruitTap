@@ -1,6 +1,7 @@
 package com.example.engine
 
 import android.util.Log
+import com.example.domain.ByoCatalogGateway
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,7 +41,7 @@ data class OpenRouterModelOption(
         }
 }
 
-class ByoApiClient {
+class ByoApiClient : ByoCatalogGateway {
     private val activeStreamCall = AtomicReference<Call?>(null)
 
     private val client = OkHttpClient.Builder()
@@ -53,7 +54,7 @@ class ByoApiClient {
         activeStreamCall.getAndSet(null)?.cancel()
     }
 
-    fun validateEndpointUrl(rawUrl: String): String {
+    override fun validateEndpointUrl(rawUrl: String): String {
         val cleaned = rawUrl.trim().trimEnd('/')
         val parsed = cleaned.toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Enter a valid endpoint URL (e.g. https://openrouter.ai/api/v1).")
@@ -68,7 +69,7 @@ class ByoApiClient {
         return cleaned
     }
 
-    suspend fun testConnection(baseUrl: String, apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun testConnection(baseUrl: String, apiKey: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val validBase = validateEndpointUrl(baseUrl)
             withTimeout(20_000L) {
@@ -93,7 +94,7 @@ class ByoApiClient {
      * Works both with and without an API key so users can browse models (including `:free` models)
      * before finishing setup.
      */
-    suspend fun fetchOpenRouterModels(apiKey: String? = null): Result<List<OpenRouterModelOption>> =
+    override suspend fun fetchOpenRouterModels(apiKey: String?): Result<List<OpenRouterModelOption>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 withTimeout(20_000L) {

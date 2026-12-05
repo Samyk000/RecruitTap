@@ -1,28 +1,28 @@
 package com.example.ui.viewmodel
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
-import com.example.audio.RecordingForegroundService
 import com.example.audio.RecordingPhase
 import com.example.audio.RecordingStateHolder
 import com.example.audio.RecordingTelemetry
 import com.example.data.AppSettings
 import com.example.data.AudioCaptureMode
-import com.example.data.RecruitTapeRepository
-import com.example.data.SettingsRepository
+import com.example.domain.AppSettingsStore
+import com.example.domain.MeetingArchiveRepository
+import com.example.domain.RecordingServiceGateway
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class RecorderViewModel(
-    private val repository: RecruitTapeRepository,
-    private val settingsRepository: SettingsRepository
+    private val repository: MeetingArchiveRepository,
+    private val settingsRepository: AppSettingsStore,
+    private val recordingGateway: RecordingServiceGateway
 ) : ViewModel() {
 
     val telemetry: StateFlow<RecordingTelemetry> = RecordingStateHolder.telemetry
@@ -37,11 +37,11 @@ class RecorderViewModel(
         viewModelScope.launch { settingsRepository.setCaptureMode(mode) }
     }
 
-    fun setLiveTranscriptEnabled(context: Context, enabled: Boolean) {
+    fun setLiveTranscriptEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setLiveTranscriptEnabled(enabled) }
         val phase = telemetry.value.phase
         if (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED) {
-            RecordingForegroundService.setLiveTranscriptEnabled(context, enabled)
+            recordingGateway.setLiveTranscriptEnabled(enabled)
         }
     }
 
@@ -54,15 +54,12 @@ class RecorderViewModel(
     }
 
     fun startRecording(
-        context: Context,
         projectionResultCode: Int = Activity.RESULT_CANCELED,
         projectionData: Intent? = null
     ) {
         val currentSettings = settings.value
-        RecordingForegroundService.startRecording(
-            context = context,
+        recordingGateway.startRecording(
             title = "",
-            linkedJdId = null,
             archiveFormat = currentSettings.archiveFormat,
             vadThresholdDb = currentSettings.vadThresholdDb,
             captureMode = currentSettings.captureMode,
@@ -72,25 +69,15 @@ class RecorderViewModel(
         )
     }
 
-    fun pauseRecording(context: Context) {
-        RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_PAUSE)
-    }
+    fun pauseRecording() = recordingGateway.pauseRecording()
 
-    fun resumeRecording(context: Context) {
-        RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_RESUME)
-    }
+    fun resumeRecording() = recordingGateway.resumeRecording()
 
-    fun bookmarkMoment(context: Context) {
-        RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_BOOKMARK)
-    }
+    fun bookmarkMoment() = recordingGateway.bookmarkMoment()
 
-    fun cancelRecording(context: Context) {
-        RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_CANCEL)
-    }
+    fun cancelRecording() = recordingGateway.cancelRecording()
 
-    fun stopRecording(context: Context) {
-        RecordingForegroundService.sendAction(context, RecordingForegroundService.ACTION_STOP)
-    }
+    fun stopRecording() = recordingGateway.stopRecording()
 
     fun updateSavedMeetingTitle(meetingId: Long, newTitle: String) {
         val cleaned = newTitle.trim()
@@ -118,7 +105,11 @@ class RecorderViewModel(
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return RecorderViewModel(container.repository, container.settingsRepository) as T
+                    return RecorderViewModel(
+                        container.repository,
+                        container.settingsRepository,
+                        container.recordingGateway
+                    ) as T
                 }
             }
     }

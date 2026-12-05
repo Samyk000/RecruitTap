@@ -1,33 +1,36 @@
 package com.example.ui.viewmodel
 
-import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
-import com.example.audio.AudioPlaybackController
 import com.example.audio.PlaybackState
 import com.example.audio.formatDurationClock
 import com.example.data.InferenceEngineMode
 import com.example.data.MeetingEntity
 import com.example.data.MeetingSummaryEntity
-import com.example.data.RecruitTapeRepository
-import com.example.data.SettingsRepository
 import com.example.data.SpeakerEntity
 import com.example.data.SummaryTemplateEntity
 import com.example.data.SummaryTemplateSeeder
 import com.example.data.TranscriptSegmentEntity
 import com.example.data.VadSegmentEntity
-import com.example.engine.MeetingProcessor
-import com.example.engine.MeetingSummaryEngine
+import com.example.domain.AppSettingsStore
+import com.example.domain.AudioPlaybackGateway
+import com.example.domain.MeetingArchiveRepository
+import com.example.domain.ModelCatalogRepository
+import com.example.domain.ProcessingNotificationGateway
+import com.example.domain.TemplateRepository
+import com.example.domain.usecases.GenerateSummaryUseCase
+import com.example.domain.usecases.ProcessMeetingUseCase
 import com.example.engine.ModelFitAdvisor
 import com.example.engine.ModelFitRecommendation
-import com.example.engine.ProcessingNotificationHelper
 import com.example.engine.SummaryProgressUpdate
 import com.example.engine.SummaryStage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +38,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -78,17 +83,19 @@ data class ActiveBackgroundTask(
     val etaSeconds: Int?
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MeetingsViewModel(
-    appContext: Context,
-    private val repository: RecruitTapeRepository,
-    private val settingsRepository: SettingsRepository,
-    private val meetingProcessor: MeetingProcessor,
-    private val meetingSummaryEngine: MeetingSummaryEngine
+    private val repository: MeetingArchiveRepository,
+    private val templateRepository: TemplateRepository,
+    private val modelRepository: ModelCatalogRepository,
+    private val settingsRepository: AppSettingsStore,
+    private val processMeetingUseCase: ProcessMeetingUseCase,
+    private val generateSummaryUseCase: GenerateSummaryUseCase,
+    private val notificationHelper: ProcessingNotificationGateway,
+    playbackFactory: (CoroutineScope) -> AudioPlaybackGateway
 ) : ViewModel() {
 
-    private val playbackController = AudioPlaybackController(appContext, viewModelScope)
-    private val notificationHelper = ProcessingNotificationHelper(appContext)
+    private val playbackController: AudioPlaybackGateway = playbackFactory(viewModelScope)
     val playbackState: StateFlow<PlaybackState> = playbackController.state
 
     private val _searchQuery = MutableStateFlow("")
@@ -114,27 +121,24 @@ class MeetingsViewModel(
     private var summarizingJob: Job? = null
     private var noticeDismissJob: Job? = null
 
-    val meetings: StateFlow<List<MeetingEntity>> = combine(
-        repository.meetings,
-        _searchQuery
-    ) { all, query ->
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) all else all.filter { it.title.lowercase().contains(q) }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val meetings: StateFlow<List<MeetingEntity>> = _searchQuery
+        .debounce(150L)
+        .distinctUntilChanged()
+        .flatMapLatest { query -> repository.searchMeetings(query) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
-    val summarizedMeetingIds: StateFlow<Set<Long>> = repository.allSummaries
-        .map { list -> list.map { it.meetingId }.toSet() }
+    val summarizedMeetingIds: StateFlow<Set<Long>> = repository.summarizedMeetingIds
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptySet()
         )
 
-    val summaryTemplates: StateFlow<List<SummaryTemplateEntity>> = repository.summaryTemplates
+    val summaryTemplates: StateFlow<List<SummaryTemplateEntity>> = templateRepository.summaryTemplates
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -176,8 +180,15 @@ class MeetingsViewModel(
     }
 
     private val modelContextFlow = combine(
-        settingsRepository.settingsFlow,
-        repository.localModels
+        settingsRepository.settingsFlow.distinctUntilChanged { old, new ->
+            old.llmMode == new.llmMode &&
+                old.selectedLocalLlmModelId == new.selectedLocalLlmModelId &&
+                old.hasByoApiKey == new.hasByoApiKey &&
+                old.byoLlmConfigured == new.byoLlmConfigured &&
+                old.byoBaseUrl == new.byoBaseUrl &&
+                old.byoModelId == new.byoModelId
+        },
+        modelRepository.localModels.distinctUntilChanged()
     ) { settings, models -> settings to models }
 
     /**
@@ -338,7 +349,7 @@ class MeetingsViewModel(
                 force = true
             )
             try {
-                val result = meetingProcessor.processMeeting(meetingId) { status ->
+                val result = processMeetingUseCase(meetingId) { status ->
                     _liveStatusMessage.value = status
                     val parsedProgress = parseTranscriptionProgress(status)
                     _processingProgress.value = parsedProgress
@@ -408,7 +419,7 @@ class MeetingsViewModel(
                 force = true
             )
             try {
-                val result = meetingSummaryEngine.generateSummary(meetingId, templateId) { update ->
+                val result = generateSummaryUseCase(meetingId, templateId) { update ->
                     if (_summarizingMeetingId.value == meetingId) {
                         _summaryProgressUpdate.value = update
                         val pct = (update.progress * 100f).toInt().coerceIn(1, 99)
@@ -452,7 +463,7 @@ class MeetingsViewModel(
 
     fun cancelSummarization() {
         val wasRunning = _summarizingMeetingId.value != null || summarizingJob?.isActive == true
-        meetingSummaryEngine.cancelActiveGeneration()
+        generateSummaryUseCase.cancelActive()
         summarizingJob?.cancel()
         summarizingJob = null
         _summarizingMeetingId.value = null
@@ -546,7 +557,7 @@ class MeetingsViewModel(
             "Custom summary template."
         }
         viewModelScope.launch {
-            repository.saveCustomTemplate(
+            templateRepository.saveCustomTemplate(
                 SummaryTemplateEntity(
                     id = targetId,
                     title = cleanTitle,
@@ -571,7 +582,7 @@ class MeetingsViewModel(
             updatedAt = System.currentTimeMillis()
         )
         viewModelScope.launch {
-            repository.saveCustomTemplate(copy)
+            templateRepository.saveCustomTemplate(copy)
             settingsRepository.setDefaultSummaryTemplateId(copy.id)
             onDuplicated(copy)
         }
@@ -579,7 +590,7 @@ class MeetingsViewModel(
 
     fun deleteCustomTemplate(templateId: String) {
         viewModelScope.launch {
-            repository.deleteCustomTemplate(templateId)
+            templateRepository.deleteCustomTemplate(templateId)
             if (defaultTemplateId.value == templateId) {
                 settingsRepository.setDefaultSummaryTemplateId(SummaryTemplateSeeder.DEFAULT_TEMPLATE_ID)
             }
@@ -685,11 +696,14 @@ class MeetingsViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return MeetingsViewModel(
-                        container.application,
-                        container.repository,
-                        container.settingsRepository,
-                        container.meetingProcessor,
-                        container.meetingSummaryEngine
+                        repository = container.repository,
+                        templateRepository = container.repository,
+                        modelRepository = container.repository,
+                        settingsRepository = container.settingsRepository,
+                        processMeetingUseCase = container.processMeetingUseCase,
+                        generateSummaryUseCase = container.generateSummaryUseCase,
+                        notificationHelper = container.processingNotificationGateway,
+                        playbackFactory = container::createAudioPlaybackGateway
                     ) as T
                 }
             }

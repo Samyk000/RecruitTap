@@ -451,9 +451,9 @@ fun TemplateManagerSheet(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (!validationError.isNullOrBlank()) {
+                    validationError?.takeIf { it.isNotBlank() }?.let { errMsg ->
                         InlineStatusBanner(
-                            message = validationError!!,
+                            message = errMsg,
                             isError = true,
                             onDismiss = { validationError = null }
                         )

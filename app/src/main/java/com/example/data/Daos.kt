@@ -12,6 +12,14 @@ interface MeetingDao {
     @Query("SELECT * FROM meetings ORDER BY createdAt DESC")
     fun observeAllMeetings(): Flow<List<MeetingEntity>>
 
+    @Query(
+        "SELECT DISTINCT m.* FROM meetings m " +
+            "LEFT JOIN transcript_segments t ON t.meetingId = m.id " +
+            "WHERE m.title LIKE '%' || :query || '%' OR t.text LIKE '%' || :query || '%' " +
+            "ORDER BY m.createdAt DESC"
+    )
+    fun searchMeetings(query: String): Flow<List<MeetingEntity>>
+
     @Query("SELECT * FROM meetings WHERE id = :id")
     fun observeMeeting(id: Long): Flow<MeetingEntity?>
 
@@ -24,11 +32,11 @@ interface MeetingDao {
     @Update
     suspend fun updateMeeting(meeting: MeetingEntity)
 
-    @Query("UPDATE meetings SET linkedJdId = :jdId WHERE id = :meetingId")
-    suspend fun linkJd(meetingId: Long, jdId: Long?)
-
     @Query("UPDATE meetings SET title = :title WHERE id = :meetingId")
     suspend fun renameMeeting(meetingId: Long, title: String)
+
+    @Query("UPDATE meetings SET pcm16kFilePath = :path WHERE id = :meetingId")
+    suspend fun updatePcm16kFilePath(meetingId: Long, path: String)
 
     @Query(
         "UPDATE meetings SET processingState = :state, processingMessage = :message, errorMessage = :error WHERE id = :meetingId"
@@ -115,67 +123,6 @@ interface TranscriptDao {
 }
 
 @Dao
-interface JobDescriptionDao {
-    @Query("SELECT * FROM job_descriptions ORDER BY updatedAt DESC")
-    fun observeAllJds(): Flow<List<JobDescriptionEntity>>
-
-    @Query("SELECT * FROM job_descriptions WHERE id = :id")
-    fun observeJd(id: Long): Flow<JobDescriptionEntity?>
-
-    @Query("SELECT * FROM job_descriptions WHERE id = :id")
-    suspend fun getJdById(id: Long): JobDescriptionEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertJd(jd: JobDescriptionEntity): Long
-
-    @Update
-    suspend fun updateJd(jd: JobDescriptionEntity)
-
-    @Query("DELETE FROM job_descriptions WHERE id = :id")
-    suspend fun deleteJd(id: Long)
-}
-
-@Dao
-interface JdRequirementDao {
-    @Query("SELECT * FROM jd_requirements WHERE jdId = :jdId ORDER BY orderIndex ASC")
-    fun observeRequirements(jdId: Long): Flow<List<JdRequirementEntity>>
-
-    @Query("SELECT * FROM jd_requirements WHERE jdId = :jdId ORDER BY orderIndex ASC")
-    suspend fun getRequirements(jdId: Long): List<JdRequirementEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(items: List<JdRequirementEntity>)
-
-    @Query("DELETE FROM jd_requirements WHERE jdId = :jdId")
-    suspend fun deleteForJd(jdId: Long)
-}
-
-@Dao
-interface RequirementDiffDao {
-    @Query("SELECT * FROM requirement_diffs WHERE jdId = :jdId ORDER BY createdAt DESC, id ASC")
-    fun observeDiffsForJd(jdId: Long): Flow<List<RequirementDiffEntity>>
-
-    @Query(
-        "SELECT * FROM requirement_diffs WHERE jdId = :jdId AND meetingId = :meetingId ORDER BY id ASC"
-    )
-    fun observeDiffsForPair(jdId: Long, meetingId: Long): Flow<List<RequirementDiffEntity>>
-
-    @Query("SELECT * FROM requirement_diffs WHERE jdId = :jdId ORDER BY id ASC")
-    suspend fun getDiffsForJd(jdId: Long): List<RequirementDiffEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(diffs: List<RequirementDiffEntity>)
-
-    @Query(
-        "UPDATE requirement_diffs SET status = :status, editedText = :editedText WHERE id = :diffId"
-    )
-    suspend fun updateReviewStatus(diffId: Long, status: String, editedText: String?)
-
-    @Query("DELETE FROM requirement_diffs WHERE jdId = :jdId AND meetingId = :meetingId")
-    suspend fun deleteForPair(jdId: Long, meetingId: Long)
-}
-
-@Dao
 interface LocalModelDao {
     @Query("SELECT * FROM local_models ORDER BY kind DESC, sizeBytes ASC")
     fun observeAllModels(): Flow<List<LocalModelEntity>>
@@ -205,13 +152,18 @@ interface LocalModelDao {
     suspend fun upsert(model: LocalModelEntity)
 
     @Query(
-        "UPDATE local_models SET name = :name, family = :family, quantization = :quantization, description = :description, isRecommended = :isRecommended, downloadUrl = :downloadUrl WHERE id = :id"
+        "UPDATE local_models SET name = :name, family = :family, quantization = :quantization, " +
+            "sizeBytes = CASE WHEN status IN ('READY', 'LOADED') THEN sizeBytes ELSE :sizeBytes END, " +
+            "expectedSha256 = :expectedSha256, description = :description, " +
+            "isRecommended = :isRecommended, downloadUrl = :downloadUrl WHERE id = :id"
     )
     suspend fun updateCatalogMetadata(
         id: String,
         name: String,
         family: String,
         quantization: String,
+        sizeBytes: Long,
+        expectedSha256: String,
         description: String,
         isRecommended: Boolean,
         downloadUrl: String
@@ -286,6 +238,9 @@ interface SummaryTemplateDao {
 
 @Dao
 interface MeetingSummaryDao {
+    @Query("SELECT meetingId FROM meeting_summaries")
+    fun observeSummarizedMeetingIds(): Flow<List<Long>>
+
     @Query("SELECT * FROM meeting_summaries")
     fun observeAllSummaries(): Flow<List<MeetingSummaryEntity>>
 

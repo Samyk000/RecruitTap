@@ -1,17 +1,26 @@
 package com.example.data
 
 import androidx.room.withTransaction
+import com.example.domain.MeetingArchiveRepository
+import com.example.domain.ModelCatalogRepository
+import com.example.domain.TemplateRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.io.File
 
 class RecruitTapeRepository(
     private val db: AppDatabase
-) {
-    val meetings: Flow<List<MeetingEntity>> = db.meetingDao().observeAllMeetings()
-    val jobDescriptions: Flow<List<JobDescriptionEntity>> = db.jobDescriptionDao().observeAllJds()
-    val localModels: Flow<List<LocalModelEntity>> = db.localModelDao().observeAllModels()
-    val summaryTemplates: Flow<List<SummaryTemplateEntity>> = db.summaryTemplateDao().observeAllTemplates()
-    val allSummaries: Flow<List<MeetingSummaryEntity>> = db.meetingSummaryDao().observeAllSummaries()
+) : MeetingArchiveRepository, ModelCatalogRepository, TemplateRepository {
+    override val meetings: Flow<List<MeetingEntity>> = db.meetingDao().observeAllMeetings()
+    override val localModels: Flow<List<LocalModelEntity>> = db.localModelDao().observeAllModels()
+    override val summaryTemplates: Flow<List<SummaryTemplateEntity>> = db.summaryTemplateDao().observeAllTemplates()
+    override val summarizedMeetingIds: Flow<Set<Long>> =
+        db.meetingSummaryDao().observeSummarizedMeetingIds().map { it.toSet() }
+
+    override fun searchMeetings(query: String): Flow<List<MeetingEntity>> {
+        val cleaned = query.trim()
+        return if (cleaned.isEmpty()) meetings else db.meetingDao().searchMeetings(cleaned)
+    }
 
     suspend fun ensureSummaryTemplatesSeeded() {
         db.withTransaction {
@@ -40,6 +49,8 @@ class RecruitTapeRepository(
                     name = m.name,
                     family = m.family,
                     quantization = m.quantization,
+                    sizeBytes = m.sizeBytes,
+                    expectedSha256 = m.expectedSha256,
                     description = m.description,
                     isRecommended = m.isRecommended,
                     downloadUrl = m.downloadUrl
@@ -48,24 +59,17 @@ class RecruitTapeRepository(
         }
     }
 
-    fun observeMeeting(id: Long): Flow<MeetingEntity?> = db.meetingDao().observeMeeting(id)
-    fun observeVadSegments(meetingId: Long): Flow<List<VadSegmentEntity>> =
+    override fun observeMeeting(id: Long): Flow<MeetingEntity?> = db.meetingDao().observeMeeting(id)
+    override fun observeVadSegments(meetingId: Long): Flow<List<VadSegmentEntity>> =
         db.vadSegmentDao().observeSegments(meetingId)
 
-    fun observeSpeakers(meetingId: Long): Flow<List<SpeakerEntity>> =
+    override fun observeSpeakers(meetingId: Long): Flow<List<SpeakerEntity>> =
         db.speakerDao().observeSpeakers(meetingId)
 
-    fun observeTranscript(meetingId: Long): Flow<List<TranscriptSegmentEntity>> =
+    override fun observeTranscript(meetingId: Long): Flow<List<TranscriptSegmentEntity>> =
         db.transcriptDao().observeTranscript(meetingId)
 
-    fun observeJd(jdId: Long): Flow<JobDescriptionEntity?> = db.jobDescriptionDao().observeJd(jdId)
-    fun observeJdRequirements(jdId: Long): Flow<List<JdRequirementEntity>> =
-        db.jdRequirementDao().observeRequirements(jdId)
-
-    fun observeDiffsForJd(jdId: Long): Flow<List<RequirementDiffEntity>> =
-        db.requirementDiffDao().observeDiffsForJd(jdId)
-
-    suspend fun getMeetingById(id: Long): MeetingEntity? = db.meetingDao().getMeetingById(id)
+    override suspend fun getMeetingById(id: Long): MeetingEntity? = db.meetingDao().getMeetingById(id)
     suspend fun getVadSegments(meetingId: Long): List<VadSegmentEntity> =
         db.vadSegmentDao().getSegmentsForMeeting(meetingId)
 
@@ -74,13 +78,6 @@ class RecruitTapeRepository(
 
     suspend fun getTranscript(meetingId: Long): List<TranscriptSegmentEntity> =
         db.transcriptDao().getTranscriptForMeeting(meetingId)
-
-    suspend fun getJdById(jdId: Long): JobDescriptionEntity? = db.jobDescriptionDao().getJdById(jdId)
-    suspend fun getJdRequirements(jdId: Long): List<JdRequirementEntity> =
-        db.jdRequirementDao().getRequirements(jdId)
-
-    suspend fun getDiffsForJd(jdId: Long): List<RequirementDiffEntity> =
-        db.requirementDiffDao().getDiffsForJd(jdId)
 
     suspend fun saveCompletedRecording(
         meeting: MeetingEntity,
@@ -123,18 +120,18 @@ class RecruitTapeRepository(
         db.meetingDao().updateProcessingState(meetingId, state, message, error)
     }
 
-    suspend fun renameMeeting(meetingId: Long, newTitle: String) {
+    override suspend fun renameMeeting(meetingId: Long, newTitle: String) {
         val cleaned = newTitle.trim()
         if (cleaned.isNotEmpty()) {
             db.meetingDao().renameMeeting(meetingId, cleaned)
         }
     }
 
-    suspend fun linkJdToMeeting(meetingId: Long, jdId: Long?) {
-        db.meetingDao().linkJd(meetingId, jdId)
+    suspend fun clearPcm16kFilePath(meetingId: Long) {
+        db.meetingDao().updatePcm16kFilePath(meetingId, "")
     }
 
-    suspend fun renameSpeaker(
+    override suspend fun renameSpeaker(
         meetingId: Long,
         speakerKey: String,
         displayName: String,
@@ -146,15 +143,15 @@ class RecruitTapeRepository(
         }
     }
 
-    suspend fun reassignSegmentSpeaker(segmentId: Long, newSpeakerKey: String) {
+    override suspend fun reassignSegmentSpeaker(segmentId: Long, newSpeakerKey: String) {
         db.transcriptDao().reassignSegmentSpeaker(segmentId, newSpeakerKey)
     }
 
-    suspend fun addManualSpeakerAndAssign(
+    override suspend fun addManualSpeakerAndAssign(
         meetingId: Long,
         segmentId: Long,
         displayName: String,
-        roleTag: String = ""
+        roleTag: String
     ) {
         val cleaned = displayName.trim()
         if (cleaned.isEmpty()) return
@@ -184,18 +181,18 @@ class RecruitTapeRepository(
         }
     }
 
-    suspend fun clearSegmentSpeaker(meetingId: Long, segmentId: Long) {
+    override suspend fun clearSegmentSpeaker(meetingId: Long, segmentId: Long) {
         db.withTransaction {
             db.transcriptDao().reassignSegmentSpeaker(segmentId, "")
             db.speakerDao().deleteUnusedForMeeting(meetingId)
         }
     }
 
-    suspend fun updateTranscriptSegmentText(segmentId: Long, newText: String) {
+    override suspend fun updateTranscriptSegmentText(segmentId: Long, newText: String) {
         db.transcriptDao().updateSegmentText(segmentId, newText.trim())
     }
 
-    suspend fun deleteMeetingWithFiles(meetingId: Long) {
+    override suspend fun deleteMeetingWithFiles(meetingId: Long) {
         val existing = db.meetingDao().getMeetingById(meetingId)
         db.meetingDao().deleteMeeting(meetingId)
         existing?.let {
@@ -204,43 +201,6 @@ class RecruitTapeRepository(
                 runCatching { File(it.pcm16kFilePath).delete() }
             }
         }
-    }
-
-    suspend fun saveJobDescription(
-        jd: JobDescriptionEntity,
-        requirements: List<JdRequirementEntity>
-    ): Long {
-        return db.withTransaction {
-            val jdId = db.jobDescriptionDao().insertJd(jd)
-            db.jdRequirementDao().deleteForJd(jdId)
-            if (requirements.isNotEmpty()) {
-                db.jdRequirementDao().insertAll(requirements.map { it.copy(jdId = jdId) })
-            }
-            jdId
-        }
-    }
-
-    suspend fun deleteJobDescription(jdId: Long) {
-        db.jobDescriptionDao().deleteJd(jdId)
-    }
-
-    suspend fun replaceDiffsForPair(
-        jdId: Long,
-        meetingId: Long,
-        diffs: List<RequirementDiffEntity>
-    ) {
-        db.withTransaction {
-            db.requirementDiffDao().deleteForPair(jdId, meetingId)
-            if (diffs.isNotEmpty()) {
-                db.requirementDiffDao().insertAll(
-                    diffs.map { it.copy(jdId = jdId, meetingId = meetingId) }
-                )
-            }
-        }
-    }
-
-    suspend fun updateDiffReviewStatus(diffId: Long, status: String, editedText: String? = null) {
-        db.requirementDiffDao().updateReviewStatus(diffId, status, editedText)
     }
 
     // Model DAO delegates
@@ -312,7 +272,7 @@ class RecruitTapeRepository(
     }
 
     // Summary & Template delegates
-    fun observeSummaryForMeeting(meetingId: Long): Flow<MeetingSummaryEntity?> =
+    override fun observeSummaryForMeeting(meetingId: Long): Flow<MeetingSummaryEntity?> =
         db.meetingSummaryDao().observeSummaryForMeeting(meetingId)
 
     suspend fun getSummaryForMeeting(meetingId: Long): MeetingSummaryEntity? =
@@ -324,9 +284,9 @@ class RecruitTapeRepository(
     suspend fun getTemplateById(id: String): SummaryTemplateEntity? =
         db.summaryTemplateDao().getById(id)
 
-    suspend fun saveCustomTemplate(template: SummaryTemplateEntity) =
+    override suspend fun saveCustomTemplate(template: SummaryTemplateEntity) =
         db.summaryTemplateDao().upsert(template)
 
-    suspend fun deleteCustomTemplate(id: String) =
+    override suspend fun deleteCustomTemplate(id: String) =
         db.summaryTemplateDao().deleteCustomTemplate(id)
 }

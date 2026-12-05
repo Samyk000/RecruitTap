@@ -13,24 +13,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VadSegmentEntity::class,
         SpeakerEntity::class,
         TranscriptSegmentEntity::class,
-        JobDescriptionEntity::class,
-        JdRequirementEntity::class,
-        RequirementDiffEntity::class,
         LocalModelEntity::class,
         SummaryTemplateEntity::class,
         MeetingSummaryEntity::class
     ],
-    version = 2,
-    exportSchema = false
+    version = 3,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun meetingDao(): MeetingDao
     abstract fun vadSegmentDao(): VadSegmentDao
     abstract fun speakerDao(): SpeakerDao
     abstract fun transcriptDao(): TranscriptDao
-    abstract fun jobDescriptionDao(): JobDescriptionDao
-    abstract fun jdRequirementDao(): JdRequirementDao
-    abstract fun requirementDiffDao(): RequirementDiffDao
     abstract fun localModelDao(): LocalModelDao
     abstract fun summaryTemplateDao(): SummaryTemplateDao
     abstract fun meetingSummaryDao(): MeetingSummaryDao
@@ -39,7 +33,7 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -74,6 +68,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `requirement_diffs`")
+                db.execSQL("DROP TABLE IF EXISTS `jd_requirements`")
+                db.execSQL("DROP TABLE IF EXISTS `job_descriptions`")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -81,7 +83,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "recruittape.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }
@@ -178,10 +180,11 @@ object ModelCatalogSeeder {
             name = "Parakeet TDT 0.6B",
             family = "NVIDIA Parakeet ONNX",
             quantization = "INT8",
-            sizeBytes = 671_088_640L,
+            sizeBytes = 487_211_443L,
+            expectedSha256 = "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
             minRamGb = 4,
-            description = "Fast, high-accuracy on-device speech recognition (~640 MB) with automatic punctuation.",
+            description = "Fast, high-accuracy on-device speech recognition (~465 MB download) with automatic punctuation.",
             isRecommended = true
         ),
         LocalModelEntity(
@@ -191,9 +194,10 @@ object ModelCatalogSeeder {
             family = "whisper.cpp",
             quantization = "GGML F16",
             sizeBytes = 147_951_465L,
+            expectedSha256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
             downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
             minRamGb = 4,
-            description = "Balanced offline transcription (~142 MB). Fast turnaround with solid intake clarity.",
+            description = "Balanced offline transcription (~141 MB). Fast turnaround with solid intake clarity.",
             isRecommended = false
         ),
         LocalModelEntity(
@@ -203,9 +207,10 @@ object ModelCatalogSeeder {
             family = "whisper.cpp",
             quantization = "GGML F16",
             sizeBytes = 487_601_967L,
+            expectedSha256 = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
             downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
             minRamGb = 6,
-            description = "High-accuracy offline transcription (~466 MB). Strong technical jargon & accent fidelity.",
+            description = "High-accuracy offline transcription (~465 MB). Strong technical jargon & accent fidelity.",
             isRecommended = false
         ),
         LocalModelEntity(
@@ -214,23 +219,25 @@ object ModelCatalogSeeder {
             name = "Whisper Medium",
             family = "whisper.cpp",
             quantization = "GGML F16",
-            sizeBytes = 1_533_774_781L,
+            sizeBytes = 1_533_763_059L,
+            expectedSha256 = "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
             downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
             minRamGb = 8,
-            description = "Maximum local speech fidelity (~1.5 GB). Best suited for 8–12 GB RAM devices.",
+            description = "Maximum local speech fidelity (~1.43 GB). Best suited for 8–12 GB RAM devices.",
             isRecommended = false
         ),
-        // Language Models (4 curated 2B–4B GGUF engines for JD diff analysis)
+        // Language Models (4 curated 2B–4B GGUF engines)
         LocalModelEntity(
             id = "gemma-2-2b-q4",
             kind = ModelKind.LLM_GGUF,
             name = "Gemma 2 2B Instruct",
             family = "llama.cpp",
             quantization = "Q4_K_M · 2B",
-            sizeBytes = 1_708_000_000L,
+            sizeBytes = 1_708_582_752L,
+            expectedSha256 = "e0aee85060f168f0f2d8473d7ea41ce2f3230c1bc1374847505ea599288a7787",
             downloadUrl = "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
             minRamGb = 6,
-            description = "Compact 2B parameter local model (~1.6 GB). Crisp summarization and JD reasoning.",
+            description = "Compact 2B parameter local model (~1.59 GB). Crisp summarization and reasoning.",
             isRecommended = false
         ),
         LocalModelEntity(
@@ -239,10 +246,11 @@ object ModelCatalogSeeder {
             name = "Llama 3.2 3B Instruct",
             family = "llama.cpp",
             quantization = "Q4_K_M · 3B",
-            sizeBytes = 2_019_377_696L,
+            sizeBytes = 2_019_373_920L,
+            expectedSha256 = "c55a83bfb6396799337853ca69918a0b9bbb2917621078c34570bc17d20fd7a1",
             downloadUrl = "https://huggingface.co/hugging-quants/Llama-3.2-3B-Instruct-Q4_K_M-GGUF/resolve/main/llama-3.2-3b-instruct-q4_k_m.gguf",
             minRamGb = 8,
-            description = "Meta 3B instruct model (~2.0 GB). Strong conversational nuance on hiring calls.",
+            description = "Meta 3B instruct model (~1.88 GB). Strong conversational nuance on hiring calls.",
             isRecommended = false
         ),
         LocalModelEntity(
@@ -251,10 +259,11 @@ object ModelCatalogSeeder {
             name = "Qwen 2.5 3B Instruct",
             family = "llama.cpp",
             quantization = "Q4_K_M · 3B",
-            sizeBytes = 2_104_932_736L,
+            sizeBytes = 2_104_932_768L,
+            expectedSha256 = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
             downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
             minRamGb = 8,
-            description = "Recommended 3B analyst (~2.0 GB). Reliable structured JSON extraction for JD diffs.",
+            description = "Recommended 3B analyst (~1.96 GB). Reliable structured extraction and meeting notes.",
             isRecommended = true
         ),
         LocalModelEntity(
@@ -263,10 +272,11 @@ object ModelCatalogSeeder {
             name = "Qwen 3.5 4B",
             family = "llama.cpp",
             quantization = "Q4_K_M · 4B",
-            sizeBytes = 2_740_000_000L,
+            sizeBytes = 2_740_937_888L,
+            expectedSha256 = "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
             downloadUrl = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
             minRamGb = 8,
-            description = "Flagship 4B local reasoning model (~2.7 GB). Deepest JD requirement comparison.",
+            description = "Flagship 4B local reasoning model (~2.55 GB). Deepest long-meeting comprehension.",
             isRecommended = false
         )
     )

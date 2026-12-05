@@ -111,7 +111,7 @@ class RecordingForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        RecordingNotificationHelper.createNotificationChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -989,50 +989,6 @@ class RecordingForegroundService : Service() {
         }
     }
 
-    private fun sanitizeLiveCaptionText(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        val lower = trimmed.lowercase()
-        // Filter Whisper silence artifacts
-        if (lower in setOf("[blank_audio]", "(blank_audio)", "[silence]", "(silence)", "thank you.", "you", ".")) {
-            return ""
-        }
-        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length < 28) return ""
-        if (trimmed.startsWith("(") && trimmed.endsWith(")") && trimmed.length < 28) return ""
-        return trimmed.replace(Regex("\\s+"), " ")
-    }
-
-    /**
-     * Gentle real-time Automatic Gain Control (AGC) envelope follower that lifts softer laptop /
-     * speakerphone voices (up to ~3.6x / +11 dB) while smoothly ducking loud near-end speech to avoid clipping.
-     */
-    private fun applyGentleVoiceLeveler(
-        input: ShortArray,
-        output: ShortArray,
-        count: Int,
-        prevGain: Float
-    ): Float {
-        var sumSq = 0.0
-        for (i in 0 until count) {
-            val s = input[i].toDouble() / 32768.0
-            sumSq += s * s
-        }
-        val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
-        val targetGain = when {
-            rms < 0.0022f -> 1.0f // Leave near-silence room noise floor untouched
-            else -> (0.16f / rms).coerceIn(0.85f, 3.6f)
-        }
-        val alpha = if (targetGain < prevGain) 0.38f else 0.12f // Fast attack, smooth release
-        val gain = prevGain + (targetGain - prevGain) * alpha
-
-        for (i in 0 until count) {
-            val scaled = (input[i].toFloat() / 32768f) * gain
-            val soft = if (abs(scaled) > 0.88f) tanh(scaled.toDouble()).toFloat() else scaled
-            output[i] = (soft * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-        }
-        return gain
-    }
-
     private fun createInternalPlaybackRecord(
         mediaProjection: MediaProjection,
         sampleRateHz: Int
@@ -1145,21 +1101,6 @@ class RecordingForegroundService : Service() {
         wakeLock = null
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.recording_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.recording_channel_description)
-                setShowBadge(false)
-            }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
-        }
-    }
-
     private fun hasSufficientStorage(minBytes: Long): Boolean {
         return runCatching {
             val stats = StatFs(filesDir.absolutePath)
@@ -1221,163 +1162,18 @@ class RecordingForegroundService : Service() {
         paused: Boolean,
         elapsedMs: Long,
         interrupted: Boolean = false
-    ): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val contentPi = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val toggleAction = if (paused) ACTION_RESUME else ACTION_PAUSE
-        val toggleLabel = if (paused) getString(R.string.action_resume) else getString(R.string.action_pause)
-        val togglePi = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, RecordingForegroundService::class.java).setAction(toggleAction),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopPi = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, RecordingForegroundService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val title = when {
-            paused && interrupted -> "Recording paused (interrupted)"
-            paused -> getString(R.string.recording_notification_paused)
-            else -> getString(R.string.recording_notification_title)
-        }
-        val bodyText = when {
-            paused && interrupted -> "Paused at ${formatDurationClock(elapsedMs)} · Tap Resume when ready"
-            paused -> "Paused at ${formatDurationClock(elapsedMs)}"
-            else -> "Elapsed ${formatDurationClock(elapsedMs)} · Recording active"
-        }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(title)
-            .setContentText(bodyText)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(contentPi)
-            .addAction(0, toggleLabel, togglePi)
-            .addAction(0, getString(R.string.action_stop), stopPi)
-            .build()
-    }
+    ): Notification = RecordingNotificationHelper.buildNotification(
+        context = this,
+        paused = paused,
+        elapsedMs = elapsedMs,
+        interrupted = interrupted
+    )
 
     override fun onDestroy() {
         abandonRecordingAudioFocus()
         releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
-    }
-
-    private class SynchronizedPcmRing(private val capacitySamples: Int) {
-        private val ring = ShortArray(capacitySamples)
-        private var head = 0
-        private var tail = 0
-        private var count = 0
-
-        @Synchronized
-        fun write(src: ShortArray, length: Int) {
-            for (i in 0 until length) {
-                ring[tail] = src[i]
-                tail = (tail + 1) % capacitySamples
-                if (count < capacitySamples) {
-                    count++
-                } else {
-                    head = (head + 1) % capacitySamples
-                }
-            }
-        }
-
-        @Synchronized
-        fun read(dst: ShortArray, requested: Int): Int {
-            val toRead = minOf(requested, count)
-            for (i in 0 until toRead) {
-                dst[i] = ring[head]
-                head = (head + 1) % capacitySamples
-            }
-            count -= toRead
-            return toRead
-        }
-
-        @Synchronized
-        fun drain(requested: Int) {
-            val toDrop = minOf(requested, count)
-            head = (head + toDrop) % capacitySamples
-            count -= toDrop
-        }
-    }
-
-    private class ShortChunkAccumulator(private val maxSamples: Int) {
-        private val buf = ShortArray(maxSamples)
-        var size: Int = 0
-            private set
-
-        fun append(src: ShortArray) {
-            val copyLen = minOf(src.size, maxSamples - size)
-            if (copyLen > 0) {
-                System.arraycopy(src, 0, buf, size, copyLen)
-                size += copyLen
-            }
-        }
-
-        fun appendAll(src: ShortArray) = append(src)
-
-        fun snapshot(): ShortArray = buf.copyOf(size)
-
-        fun toShortArrayAndReset(): ShortArray {
-            val out = buf.copyOf(size)
-            size = 0
-            return out
-        }
-
-        fun toShortArrayKeepingTail(tailSamples: Int): ShortArray {
-            val out = buf.copyOf(size)
-            val keep = minOf(tailSamples, size)
-            if (keep > 0) {
-                System.arraycopy(buf, size - keep, buf, 0, keep)
-                size = keep
-            } else {
-                size = 0
-            }
-            return out
-        }
-
-        fun reset() {
-            size = 0
-        }
-    }
-
-    private class ShortRingPreRoll(private val capacity: Int) {
-        private val ring = ShortArray(capacity)
-        private var writePos = 0
-        private var filled = 0
-
-        fun push(src: ShortArray) {
-            for (s in src) {
-                ring[writePos] = s
-                writePos = (writePos + 1) % capacity
-                if (filled < capacity) filled++
-            }
-        }
-
-        fun snapshot(): ShortArray {
-            if (filled == 0) return ShortArray(0)
-            val out = ShortArray(filled)
-            val start = (writePos - filled + capacity) % capacity
-            for (i in 0 until filled) {
-                out[i] = ring[(start + i) % capacity]
-            }
-            return out
-        }
     }
 
     companion object {

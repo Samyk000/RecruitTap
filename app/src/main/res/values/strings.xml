@@ -2,7 +2,6 @@
     <string name="app_name">RecruitTape</string>
     <string name="nav_record">Record</string>
     <string name="nav_meetings">Meetings</string>
-    <string name="nav_jd_studio">JD Studio</string>
     <string name="nav_models">Settings</string>
     <string name="recording_channel_name">Active Meeting Recording</string>
     <string name="recording_channel_description">Persistent status while RecruitTape records audio in the background</string>

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -11,9 +12,15 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AppSettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -62,7 +69,6 @@ data class AppSettings(
     val llmMode: InferenceEngineMode = InferenceEngineMode.LOCAL_ON_DEVICE,
     val selectedLocalVoiceModelId: String = "",
     val selectedLocalLlmModelId: String = "",
-    val autoTranscribeAfterStop: Boolean = true,
     val byoBaseUrl: String = "https://openrouter.ai/api/v1",
     val byoModelId: String = "openai/gpt-4o-mini",
     val byoSttBaseUrl: String = "https://api.openai.com/v1",
@@ -114,6 +120,8 @@ class KeystoreSecretBox {
             System.arraycopy(iv, 0, combined, 0, iv.size)
             System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
             Base64.encodeToString(combined, Base64.NO_WRAP)
+        }.onFailure { err ->
+            Log.e("KeystoreSecretBox", "Failed to encrypt BYO secret", err)
         }.getOrDefault("")
     }
 
@@ -127,12 +135,15 @@ class KeystoreSecretBox {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        }.onFailure { err ->
+            Log.e("KeystoreSecretBox", "Failed to decrypt BYO secret", err)
         }.getOrDefault("")
     }
 }
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(private val context: Context) : AppSettingsStore {
     private val secretBox = KeystoreSecretBox()
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private object Keys {
         val ARCHIVE_FORMAT = stringPreferencesKey("archive_format")
@@ -142,7 +153,6 @@ class SettingsRepository(private val context: Context) {
         val LLM_MODE = stringPreferencesKey("llm_mode")
         val SELECTED_LOCAL_VOICE_MODEL_ID = stringPreferencesKey("selected_local_voice_model_id")
         val SELECTED_LOCAL_LLM_MODEL_ID = stringPreferencesKey("selected_local_llm_model_id")
-        val AUTO_TRANSCRIBE_AFTER_STOP = booleanPreferencesKey("auto_transcribe_after_stop")
         val BYO_BASE_URL = stringPreferencesKey("byo_base_url")
         val BYO_MODEL_ID = stringPreferencesKey("byo_model_id")
         val BYO_STT_BASE_URL = stringPreferencesKey("byo_stt_base_url")
@@ -162,7 +172,7 @@ class SettingsRepository(private val context: Context) {
         val SMOOTH_ANIMATIONS = booleanPreferencesKey("smooth_animations")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+    override val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         AppSettings(
             archiveFormat = prefs[Keys.ARCHIVE_FORMAT] ?: AudioArchiveFormat.M4A_AAC,
             vadThresholdDb = prefs[Keys.VAD_THRESHOLD_DB] ?: -35f,
@@ -173,7 +183,6 @@ class SettingsRepository(private val context: Context) {
                 ?: InferenceEngineMode.LOCAL_ON_DEVICE,
             selectedLocalVoiceModelId = prefs[Keys.SELECTED_LOCAL_VOICE_MODEL_ID] ?: "",
             selectedLocalLlmModelId = prefs[Keys.SELECTED_LOCAL_LLM_MODEL_ID] ?: "",
-            autoTranscribeAfterStop = prefs[Keys.AUTO_TRANSCRIBE_AFTER_STOP] ?: true,
             byoBaseUrl = prefs[Keys.BYO_BASE_URL] ?: "https://openrouter.ai/api/v1",
             byoModelId = prefs[Keys.BYO_MODEL_ID] ?: "openai/gpt-4o-mini",
             byoSttBaseUrl = prefs[Keys.BYO_STT_BASE_URL] ?: "https://api.openai.com/v1",
@@ -197,16 +206,16 @@ class SettingsRepository(private val context: Context) {
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             smoothAnimations = prefs[Keys.SMOOTH_ANIMATIONS] ?: true
         )
-    }
+    }.shareIn(repoScope, SharingStarted.Eagerly, replay = 1)
 
-    suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()
+    override suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()
 
-    suspend fun getDecryptedByoApiKey(): String {
+    override suspend fun getDecryptedByoApiKey(): String {
         val enc = context.settingsDataStore.data.first()[Keys.BYO_API_KEY_ENC].orEmpty()
         return secretBox.decrypt(enc)
     }
 
-    suspend fun setArchiveFormat(format: String) {
+    override suspend fun setArchiveFormat(format: String) {
         context.settingsDataStore.edit { it[Keys.ARCHIVE_FORMAT] = format }
     }
 
@@ -218,15 +227,15 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.SPEAKER_COUNT_HINT] = count.coerceIn(1, 5) }
     }
 
-    suspend fun setSttMode(mode: InferenceEngineMode) {
+    override suspend fun setSttMode(mode: InferenceEngineMode) {
         context.settingsDataStore.edit { it[Keys.STT_MODE] = mode.name }
     }
 
-    suspend fun setLlmMode(mode: InferenceEngineMode) {
+    override suspend fun setLlmMode(mode: InferenceEngineMode) {
         context.settingsDataStore.edit { it[Keys.LLM_MODE] = mode.name }
     }
 
-    suspend fun setSelectedLocalVoiceModelId(modelId: String) {
+    override suspend fun setSelectedLocalVoiceModelId(modelId: String) {
         context.settingsDataStore.edit {
             it[Keys.SELECTED_LOCAL_VOICE_MODEL_ID] = modelId
             if (modelId.isNotBlank()) {
@@ -235,7 +244,7 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setSelectedLocalLlmModelId(modelId: String) {
+    override suspend fun setSelectedLocalLlmModelId(modelId: String) {
         context.settingsDataStore.edit {
             it[Keys.SELECTED_LOCAL_LLM_MODEL_ID] = modelId
             if (modelId.isNotBlank()) {
@@ -244,58 +253,54 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setAutoTranscribeAfterStop(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.AUTO_TRANSCRIBE_AFTER_STOP] = enabled }
-    }
-
-    suspend fun setShowConsentChecklist(show: Boolean) {
+    override suspend fun setShowConsentChecklist(show: Boolean) {
         context.settingsDataStore.edit { it[Keys.SHOW_CONSENT_CHECKLIST] = show }
     }
 
-    suspend fun setOnboardingCompleted(completed: Boolean) {
+    override suspend fun setOnboardingCompleted(completed: Boolean) {
         context.settingsDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     }
 
-    suspend fun setDefaultSummaryTemplateId(templateId: String) {
+    override suspend fun setDefaultSummaryTemplateId(templateId: String) {
         context.settingsDataStore.edit { it[Keys.DEFAULT_SUMMARY_TEMPLATE_ID] = templateId }
     }
 
-    suspend fun setCaptureMode(mode: AudioCaptureMode) {
+    override suspend fun setCaptureMode(mode: AudioCaptureMode) {
         context.settingsDataStore.edit { it[Keys.CAPTURE_MODE] = mode.name }
     }
 
-    suspend fun setLiveTranscriptEnabled(enabled: Boolean) {
+    override suspend fun setLiveTranscriptEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.LIVE_TRANSCRIPT_ENABLED] = enabled }
     }
 
-    suspend fun setThemeMode(mode: AppThemeMode) {
+    override suspend fun setThemeMode(mode: AppThemeMode) {
         context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun setAccentColor(accent: AppAccentColor) {
+    override suspend fun setAccentColor(accent: AppAccentColor) {
         context.settingsDataStore.edit { it[Keys.ACCENT_COLOR] = accent.name }
     }
 
-    suspend fun setReadingTextScale(scale: ReadingTextScale) {
+    override suspend fun setReadingTextScale(scale: ReadingTextScale) {
         context.settingsDataStore.edit { it[Keys.READING_TEXT_SCALE] = scale.name }
     }
 
-    suspend fun setHapticsEnabled(enabled: Boolean) {
+    override suspend fun setHapticsEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
     }
 
-    suspend fun setSmoothAnimations(enabled: Boolean) {
+    override suspend fun setSmoothAnimations(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.SMOOTH_ANIMATIONS] = enabled }
     }
 
-    suspend fun saveByoConfig(
+    override suspend fun saveByoConfig(
         baseUrl: String,
         modelId: String,
         sttBaseUrl: String,
         sttModelId: String,
         rawApiKey: String?,
-        applyToVoice: Boolean = false,
-        applyToLlm: Boolean = false
+        applyToVoice: Boolean,
+        applyToLlm: Boolean
     ) {
         context.settingsDataStore.edit { prefs ->
             val cleanBase = baseUrl.trim().trimEnd('/')
@@ -341,7 +346,7 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun clearByoApiKey() {
+    override suspend fun clearByoApiKey() {
         context.settingsDataStore.edit {
             it.remove(Keys.BYO_API_KEY_ENC)
             it[Keys.BYO_VOICE_CONFIGURED] = false

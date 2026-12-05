@@ -2,15 +2,24 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.example.audio.AndroidRecordingGateway
+import com.example.audio.AudioPlaybackController
 import com.example.data.AppDatabase
 import com.example.data.RecruitTapeRepository
 import com.example.data.SettingsRepository
+import com.example.domain.AudioPlaybackGateway
+import com.example.domain.HardwareProfileProvider
+import com.example.domain.ProcessingNotificationGateway
+import com.example.domain.RecordingServiceGateway
+import com.example.domain.usecases.GenerateSummaryUseCase
+import com.example.domain.usecases.ProcessMeetingUseCase
+import com.example.engine.AndroidHardwareProfileProvider
 import com.example.engine.ByoApiClient
 import com.example.engine.LocalInferenceBridge
 import com.example.engine.MeetingProcessor
 import com.example.engine.MeetingSummaryEngine
 import com.example.engine.ModelDownloadManager
-import com.example.engine.RecruitmentIntelligenceEngine
+import com.example.engine.ProcessingNotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,12 +48,14 @@ class AppContainer(val application: Application) {
         localBridge = localBridge,
         byoApiClient = byoApiClient
     )
-    val recruitmentEngine: RecruitmentIntelligenceEngine = RecruitmentIntelligenceEngine(
-        repository = repository,
-        settingsRepository = settingsRepository,
-        localBridge = localBridge,
-        byoApiClient = byoApiClient
-    )
+    val recordingGateway: RecordingServiceGateway = AndroidRecordingGateway(application)
+    val hardwareProfileProvider: HardwareProfileProvider = AndroidHardwareProfileProvider(application)
+    val processingNotificationGateway: ProcessingNotificationGateway = ProcessingNotificationHelper(application)
+    val processMeetingUseCase: ProcessMeetingUseCase = ProcessMeetingUseCase(meetingProcessor)
+    val generateSummaryUseCase: GenerateSummaryUseCase = GenerateSummaryUseCase(meetingSummaryEngine)
+
+    fun createAudioPlaybackGateway(scope: CoroutineScope): AudioPlaybackGateway =
+        AudioPlaybackController(application, scope)
 }
 
 class RecruitTapeApp : Application() {

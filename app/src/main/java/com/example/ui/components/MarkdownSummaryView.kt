@@ -223,11 +223,14 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
                 result.add(MdBlock.Bullet(line.substring(6).trim(), "☑"))
             line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") ->
                 result.add(MdBlock.Bullet(line.substring(2).trim(), "•"))
-            numberedRegex.matches(line) -> {
-                val match = numberedRegex.matchEntire(line)!!
-                result.add(MdBlock.Bullet(match.groupValues[2].trim(), match.groupValues[1]))
+            else -> {
+                val match = numberedRegex.matchEntire(line)
+                if (match != null) {
+                    result.add(MdBlock.Bullet(match.groupValues[2].trim(), match.groupValues[1]))
+                } else {
+                    result.add(MdBlock.Paragraph(line))
+                }
             }
-            else -> result.add(MdBlock.Paragraph(line))
         }
     }
     return result

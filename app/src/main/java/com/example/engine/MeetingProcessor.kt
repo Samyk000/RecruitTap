@@ -2,6 +2,7 @@ package com.example.engine
 
 import android.content.Context
 import android.util.Log
+import com.example.audio.AudioDecoder
 import com.example.audio.VadWindow
 import com.example.audio.WavFileWriter
 import com.example.data.InferenceEngineMode
@@ -44,14 +45,38 @@ class MeetingProcessor(
         onStatusUpdate: (String) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         var loadedVoiceKind: String? = null
+        var tempDecodedPcmFile: File? = null
         try {
             val meeting = repository.getMeetingById(meetingId)
                 ?: return@withContext Result.failure(IllegalArgumentException("Meeting not found."))
-            val pcmFile = File(meeting.pcm16kFilePath)
-            if (!pcmFile.exists() || pcmFile.length() <= 44L) {
-                return@withContext Result.failure(
-                    IllegalStateException("16 kHz audio file is missing on disk.")
+            val existingPcm = meeting.pcm16kFilePath
+                .takeIf { it.isNotBlank() }
+                ?.let { File(it) }
+                ?.takeIf { it.exists() && it.length() > 44L }
+
+            val pcmFile = if (existingPcm != null) {
+                existingPcm
+            } else {
+                val archive = File(meeting.archiveFilePath)
+                if (!archive.exists() || archive.length() <= 44L) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Recording audio file is missing on disk.")
+                    )
+                }
+                onStatusUpdate("Preparing audio for re-transcription…")
+                repository.updateMeetingProcessingState(
+                    meetingId,
+                    MeetingProcessingState.TRANSCRIBING,
+                    "Preparing audio…"
                 )
+                val decoded = File(context.cacheDir, "retranscribe_${meetingId}_${System.currentTimeMillis()}.wav")
+                if (!AudioDecoder.decodeTo16kMonoWav(archive, decoded)) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Unable to decode archived audio for transcription.")
+                    )
+                }
+                tempDecodedPcmFile = decoded
+                decoded
             }
 
             val settings = settingsRepository.getCurrentSettings()
@@ -204,6 +229,18 @@ class MeetingProcessor(
             }
 
             repository.saveTranscriptAndSpeakers(meetingId, emptyList(), segmentsToSave)
+
+            // Prune redundant 16kHz WAV cache once archive audio is verified present
+            val archiveFile = File(meeting.archiveFilePath)
+            if (archiveFile.exists() &&
+                archiveFile.length() > 44L &&
+                meeting.pcm16kFilePath.isNotBlank() &&
+                meeting.pcm16kFilePath != meeting.archiveFilePath
+            ) {
+                runCatching { File(meeting.pcm16kFilePath).delete() }
+                repository.clearPcm16kFilePath(meetingId)
+            }
+
             Result.success(Unit)
         } catch (ce: CancellationException) {
             repository.updateMeetingProcessingState(
@@ -223,6 +260,7 @@ class MeetingProcessor(
             )
             Result.failure(e)
         } finally {
+            tempDecodedPcmFile?.let { runCatching { it.delete() } }
             // Unload local voice model after batch processing to keep RAM free for LLM analysis
             when (loadedVoiceKind) {
                 ModelKind.PARAKEET_ONNX -> {

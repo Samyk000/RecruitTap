@@ -160,7 +160,6 @@ fun RecordScreen(
             permissionDeniedNote = null
             archivedToastMessage = null
             viewModel.startRecording(
-                context = context,
                 projectionResultCode = result.resultCode,
                 projectionData = result.data
             )
@@ -183,7 +182,7 @@ fun RecordScreen(
                 return
             }
         }
-        viewModel.startRecording(context)
+        viewModel.startRecording()
     }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
@@ -233,7 +232,7 @@ fun RecordScreen(
                     onClick = {
                         showCancelConfirmDialog = false
                         triggerHaptic(HapticFeedbackType.LongPress)
-                        viewModel.cancelRecording(context)
+                        viewModel.cancelRecording()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RecruitTapeTokens.colors.removedInk,
@@ -427,9 +426,9 @@ fun RecordScreen(
                     )
                 }
 
-                if (!telemetry.captureNotice.isNullOrBlank()) {
+                telemetry.captureNotice?.takeIf { it.isNotBlank() }?.let { notice ->
                     InlineStatusBanner(
-                        message = telemetry.captureNotice!!,
+                        message = notice,
                         isError = false,
                         onDismiss = { viewModel.clearCaptureNotice() }
                     )
@@ -640,7 +639,7 @@ fun RecordScreen(
                                 onClick = {
                                     if (isActive) {
                                         triggerHaptic(HapticFeedbackType.LongPress)
-                                        viewModel.stopRecording(context)
+                                        viewModel.stopRecording()
                                     } else {
                                         requestPermissionsAndStart()
                                     }
@@ -658,9 +657,9 @@ fun RecordScreen(
                                     onClick = {
                                         triggerHaptic(HapticFeedbackType.TextHandleMove)
                                         if (telemetry.phase == RecordingPhase.PAUSED) {
-                                            viewModel.resumeRecording(context)
+                                            viewModel.resumeRecording()
                                         } else {
-                                            viewModel.pauseRecording(context)
+                                            viewModel.pauseRecording()
                                         }
                                     },
                                     contentPadding = PaddingValues(horizontal = 10.dp),
@@ -713,7 +712,7 @@ fun RecordScreen(
                         expandedBodyHeight = expandedBodyHeight,
                         onToggleLive = { enabled ->
                             triggerHaptic(HapticFeedbackType.TextHandleMove)
-                            viewModel.setLiveTranscriptEnabled(context, enabled)
+                            viewModel.setLiveTranscriptEnabled(enabled)
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -732,444 +731,4 @@ fun RecordScreen(
             onDismiss = { showModelSwitcherSheet = false }
         )
     }
-}
-
-@Composable
-private fun LiveTranscriptPanel(
-    entries: List<LiveTranscriptEntry>,
-    liveDraftText: String,
-    isRecording: Boolean,
-    isPaused: Boolean,
-    isSpeechDetected: Boolean,
-    liveEnabled: Boolean,
-    statusNote: String?,
-    expandedBodyHeight: Dp,
-    onToggleLive: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scrollState = rememberScrollState()
-    val uiPrefs = RecruitTapeTokens.prefs
-    val smooth = uiPrefs.smoothAnimations
-
-    val committedWords = remember(entries) {
-        entries.flatMap { entry ->
-            entry.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        }
-    }
-    val draftWords = remember(liveDraftText) {
-        liveDraftText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    }
-    val targetWords = remember(committedWords, draftWords) {
-        if (draftWords.isEmpty()) committedWords else committedWords + draftWords
-    }
-    val committedWordCount = committedWords.size
-
-    // Word-level LCP smooth stream: stable prefix never resets or flickers, newly spoken words glide in softly
-    var visibleWords by remember { mutableStateOf(targetWords) }
-    var fadeStartIndex by remember { mutableStateOf(targetWords.size) }
-    val wordFadeAlpha = remember { Animatable(1f) }
-
-    LaunchedEffect(targetWords, smooth) {
-        if (targetWords.isEmpty()) {
-            visibleWords = emptyList()
-            fadeStartIndex = 0
-            wordFadeAlpha.snapTo(1f)
-            return@LaunchedEffect
-        }
-        if (!smooth) {
-            visibleWords = targetWords
-            fadeStartIndex = targetWords.size
-            wordFadeAlpha.snapTo(1f)
-            return@LaunchedEffect
-        }
-
-        val lcp = commonNormalizedWordPrefix(visibleWords, targetWords)
-        if (lcp == targetWords.size && visibleWords.size == targetWords.size) {
-            // Exact same words (e.g., draft committed or casing/punctuation refined) — update silently with zero flicker
-            visibleWords = targetWords
-            fadeStartIndex = targetWords.size
-            wordFadeAlpha.snapTo(1f)
-            return@LaunchedEffect
-        }
-
-        if (targetWords.size > lcp) {
-            val delta = targetWords.size - lcp
-            val step = if (delta <= 4) 1 else 2
-            var cursor = lcp
-            // Keep stable prefix intact immediately while stepping new words in smoothly
-            visibleWords = targetWords.take(cursor)
-            while (cursor < targetWords.size) {
-                val nextCursor = (cursor + step).coerceAtMost(targetWords.size)
-                fadeStartIndex = cursor
-                visibleWords = targetWords.take(nextCursor)
-                wordFadeAlpha.snapTo(0.18f)
-                wordFadeAlpha.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = if (step == 1) 130 else 105,
-                        easing = FastOutSlowInEasing
-                    )
-                )
-                cursor = nextCursor
-            }
-            fadeStartIndex = targetWords.size
-        } else {
-            // Rare ASR revision shortened the tail — settle softly without flashing the whole body
-            fadeStartIndex = lcp
-            visibleWords = targetWords
-            wordFadeAlpha.snapTo(0.55f)
-            wordFadeAlpha.animateTo(1f, animationSpec = tween(140, easing = FastOutSlowInEasing))
-            fadeStartIndex = targetWords.size
-        }
-    }
-
-    val hasAnyText = visibleWords.isNotEmpty()
-
-    LaunchedEffect(visibleWords.size, liveEnabled) {
-        if (liveEnabled && hasAnyText) {
-            // Respect user scroll-up: auto-follow only when already near the bottom
-            val isNearBottom = scrollState.maxValue == 0 || (scrollState.maxValue - scrollState.value) <= 120
-            if (isNearBottom) {
-                scrollState.animateScrollTo(
-                    value = scrollState.maxValue,
-                    animationSpec = tween(durationMillis = if (smooth) 190 else 0, easing = FastOutSlowInEasing)
-                )
-            }
-        }
-    }
-
-    val dropdownEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-    val expandProgress by animateFloatAsState(
-        targetValue = if (liveEnabled) 1f else 0f,
-        animationSpec = if (smooth) {
-            tween(
-                durationMillis = if (liveEnabled) 320 else 250,
-                easing = dropdownEase
-            )
-        } else {
-            tween(0)
-        },
-        label = "liveTranscriptExpand"
-    )
-
-    val chevronRotationState = animateFloatAsState(
-        targetValue = if (liveEnabled) 180f else 0f,
-        animationSpec = if (smooth) {
-            tween(
-                durationMillis = if (liveEnabled) 300 else 240,
-                easing = dropdownEase
-            )
-        } else {
-            tween(0)
-        },
-        label = "liveTranscriptChevron"
-    )
-
-    Surface(
-        modifier = modifier.testTag("live_transcript_card"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isRecording && liveEnabled) {
-                RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.52f)
-            } else {
-                RecruitTapeTokens.colors.hairline
-            }
-        ),
-        shadowElevation = 0.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Compact Header Bar — stays neatly closed when OFF; tapping header or switch toggles smoothly
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggleLive(!liveEnabled) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ClosedCaption,
-                        contentDescription = null,
-                        tint = if (liveEnabled) {
-                            RecruitTapeTokens.colors.studioAccent
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Live Transcript",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
-                                contentDescription = if (liveEnabled) "Collapse live transcript" else "Expand live transcript",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .graphicsLayer { rotationZ = chevronRotationState.value }
-                            )
-                        }
-                        val subtitle = when {
-                            !liveEnabled -> "Off · Turn on for live captions"
-                            isRecording -> if (isSpeechDetected) "Listening · streaming live…" else (statusNote ?: "Listening…")
-                            isPaused -> "Paused"
-                            else -> "Words stream live as you speak"
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = if (liveEnabled) "LIVE" else "OFF",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = TelemetryMonoFamily),
-                        color = if (liveEnabled) RecruitTapeTokens.colors.studioAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Switch(
-                        checked = liveEnabled,
-                        onCheckedChange = onToggleLive,
-                        modifier = Modifier.testTag("live_transcript_toggle")
-                    )
-                }
-            }
-
-            // Synchronized clipped height + alpha + subtle vertical glide — silky smooth open & close with zero snap
-            if (expandProgress > 0.005f) {
-                val animatedHeight = expandedBodyHeight * expandProgress
-                val contentAlpha = ((expandProgress - 0.14f) / 0.86f).coerceIn(0f, 1f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(animatedHeight)
-                        .clipToBounds()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .requiredHeight(expandedBodyHeight)
-                            .graphicsLayer {
-                                alpha = contentAlpha
-                                translationY = (1f - expandProgress) * (-12.dp.toPx())
-                            }
-                    ) {
-                        HorizontalDivider(thickness = 1.dp, color = RecruitTapeTokens.colors.hairline)
-
-                        if (!hasAnyText) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (isRecording) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            PulsingStatusDot(sizeDp = 7)
-                                            Text(
-                                                text = if (isSpeechDetected) {
-                                                    "Listening…"
-                                                } else {
-                                                    statusNote ?: "Listening for speech…"
-                                                },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onBackground
-                                            )
-                                        }
-                                        Text(
-                                            text = "Start speaking and words will flow here live.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Live words will appear here",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                        Text(
-                                            text = "Tap the orb above to start recording.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            // Flicker-free flowing transcript: committed prefix stays rock-steady,
-                            // live draft shifts softly in accent ink, and only the newest words ease in
-                            val primaryInk = MaterialTheme.colorScheme.onBackground
-                            val liveWordInk = RecruitTapeTokens.colors.studioAccent.copy(alpha = 0.88f)
-                            val revealAlpha = wordFadeAlpha.value.coerceIn(0.15f, 1f)
-
-                            val flowingText = remember(
-                                visibleWords,
-                                committedWordCount,
-                                fadeStartIndex,
-                                revealAlpha,
-                                primaryInk,
-                                liveWordInk
-                            ) {
-                                val total = visibleWords.size
-                                val committedEnd = committedWordCount.coerceIn(0, total)
-                                val fadeStart = fadeStartIndex.coerceIn(0, total)
-
-                                fun sliceWords(start: Int, end: Int): String =
-                                    if (start < end) visibleWords.subList(start, end).joinToString(" ") else ""
-
-                                buildAnnotatedString {
-                                    // 1. Stable committed words
-                                    val stableCommittedEnd = minOf(committedEnd, fadeStart)
-                                    val stableCommitted = sliceWords(0, stableCommittedEnd)
-                                    if (stableCommitted.isNotEmpty()) {
-                                        withStyle(SpanStyle(color = primaryInk, fontWeight = FontWeight.Normal)) {
-                                            append(stableCommitted)
-                                        }
-                                    }
-
-                                    // 2. Newly fading committed words (if chunk committed while fading in)
-                                    if (stableCommittedEnd < committedEnd) {
-                                        if (length > 0) append(" ")
-                                        withStyle(
-                                            SpanStyle(
-                                                color = primaryInk.copy(alpha = revealAlpha),
-                                                fontWeight = FontWeight.Normal
-                                            )
-                                        ) {
-                                            append(sliceWords(stableCommittedEnd, committedEnd))
-                                        }
-                                    }
-
-                                    // 3. Stable live draft words
-                                    val stableDraftStart = committedEnd
-                                    val stableDraftEnd = maxOf(committedEnd, minOf(total, fadeStart))
-                                    if (stableDraftStart < stableDraftEnd) {
-                                        if (length > 0) append(" ")
-                                        withStyle(SpanStyle(color = liveWordInk, fontWeight = FontWeight.Normal)) {
-                                            append(sliceWords(stableDraftStart, stableDraftEnd))
-                                        }
-                                    }
-
-                                    // 4. Newly gliding live draft words
-                                    val fadingDraftStart = maxOf(committedEnd, fadeStart)
-                                    if (fadingDraftStart < total) {
-                                        if (length > 0) append(" ")
-                                        withStyle(
-                                            SpanStyle(
-                                                color = liveWordInk.copy(alpha = liveWordInk.alpha * revealAlpha),
-                                                fontWeight = FontWeight.Normal
-                                            )
-                                        ) {
-                                            append(sliceWords(fadingDraftStart, total))
-                                        }
-                                    }
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(scrollState)
-                                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                            ) {
-                                Text(
-                                    text = flowingText,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 25.sp
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("live_transcript_flowing_text")
-                                )
-                                // Decoupled live pulse indicator — animates on GPU graphicsLayer without recomposing transcript text
-                                if (isRecording) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                    ) {
-                                        PulsingStatusDot(sizeDp = 6)
-                                        Text(
-                                            text = if (isSpeechDetected) "Capturing speech…" else "Listening…",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun commonNormalizedWordPrefix(a: List<String>, b: List<String>): Int {
-    val limit = minOf(a.size, b.size)
-    var i = 0
-    while (i < limit) {
-        val normA = a[i].lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'')
-        val normB = b[i].lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'')
-        if (normA != normB) break
-        i++
-    }
-    return i
-}
-
-@Composable
-private fun PulsingStatusDot(sizeDp: Int) {
-    val smooth = RecruitTapeTokens.prefs.smoothAnimations
-    val alphaState = if (smooth) {
-        val transition = rememberInfiniteTransition(label = "liveCaptionDotPulse")
-        transition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 850),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "dotAlpha"
-        )
-    } else {
-        remember { mutableStateOf(1f) }
-    }
-    Box(
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .graphicsLayer { alpha = alphaState.value }
-            .background(RecruitTapeTokens.colors.studioAccent, CircleShape)
-    )
 }

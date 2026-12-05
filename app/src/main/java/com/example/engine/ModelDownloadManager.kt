@@ -2,6 +2,7 @@ package com.example.engine
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
 import android.provider.OpenableColumns
 import android.util.Log
 import com.example.data.LocalModelEntity
@@ -9,6 +10,7 @@ import com.example.data.ModelKind
 import com.example.data.ModelStatus
 import com.example.data.RecruitTapeRepository
 import com.example.data.SettingsRepository
+import com.example.domain.ModelDownloadGateway
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +37,7 @@ class ModelDownloadManager(
     private val context: Context,
     private val repository: RecruitTapeRepository,
     private val settingsRepository: SettingsRepository
-) {
+) : ModelDownloadGateway {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
@@ -79,12 +81,12 @@ class ModelDownloadManager(
      * Dispatches download to the Android Foreground Service so live progress
      * appears in the status bar and survives app minimization.
      */
-    fun startOrResumeDownload(model: LocalModelEntity) {
+    override fun startOrResumeDownload(model: LocalModelEntity) {
         if (activeJobs[model.id]?.isActive == true) return
         ModelDownloadForegroundService.startDownload(context, model.id, model.name)
     }
 
-    fun pauseDownload(modelId: String) {
+    override fun pauseDownload(modelId: String) {
         cancelActiveJob(modelId)
         ModelDownloadForegroundService.pauseDownload(context, modelId)
     }
@@ -116,6 +118,21 @@ class ModelDownloadManager(
 
                 val existingBytes = if (partFile.exists()) partFile.length() else 0L
                 var totalBytes = model.sizeBytes
+                val remainingBytes = (totalBytes - existingBytes).coerceAtLeast(0L)
+                val extraExtractionHeadroom = if (model.kind == ModelKind.PARAKEET_ONNX) {
+                    (totalBytes * 1.4).toLong()
+                } else {
+                    64L * 1024L * 1024L
+                }
+                val requiredFree = remainingBytes + extraExtractionHeadroom
+                val availableBytes = runCatching { StatFs(modelsDir.absolutePath).availableBytes }
+                    .getOrDefault(Long.MAX_VALUE)
+                if (totalBytes > 0L && availableBytes < requiredFree) {
+                    val needMb = (requiredFree / (1024L * 1024L)).coerceAtLeast(1L)
+                    throw IllegalStateException(
+                        "Not enough free storage to download ${model.name} (need ~$needMb MB available)."
+                    )
+                }
                 repository.updateModelProgress(model.id, ModelStatus.DOWNLOADING, existingBytes, null)
                 onProgress(existingBytes, totalBytes, "Connecting…", totalBytes <= 0L)
 
@@ -318,7 +335,7 @@ class ModelDownloadManager(
         return tokensFile.parentFile ?: canonicalRoot
     }
 
-    suspend fun deleteModelFile(model: LocalModelEntity) = withContext(Dispatchers.IO) {
+    override suspend fun deleteModelFile(model: LocalModelEntity) = withContext(Dispatchers.IO) {
         pauseDownload(model.id)
         val ext = extensionForKind(model.kind)
         val defaultFile = safeModelFile(model.id, ext)
@@ -358,7 +375,7 @@ class ModelDownloadManager(
     /**
      * Imports an existing .bin (Whisper GGML), .tar.bz2 (Parakeet ONNX), or .gguf (Llama.cpp) file via SAF OpenDocument.
      */
-    suspend fun importLocalModelUri(uri: Uri): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+    override suspend fun importLocalModelUri(uri: Uri): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val displayName = resolveDisplayName(uri) ?: "imported_model_${System.currentTimeMillis()}.gguf"
             val lower = displayName.lowercase()
